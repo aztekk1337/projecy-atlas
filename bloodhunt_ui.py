@@ -83,7 +83,7 @@ def pool_chart(pools):
     if not valid.empty:
         fig=go.Figure(go.Scatter(x=valid.liquidity,y=valid.momentum,mode="markers",text=valid.name,marker=dict(color=["#ff4260" if x=="Candidate" else "#74414c" for x in valid.screen],size=10)))
         fig.update_layout(template="plotly_dark",paper_bgcolor="#100910",plot_bgcolor="#100910",height=300,xaxis_title="Pool liquidity (USD)",yaxis_title="1h price change (%)",margin=dict(l=8,r=8,t=10,b=10))
-        st.plotly_chart(fig,use_container_width=True,config={"displaylogo":False})
+        st.plotly_chart(fig,use_container_width=True,config={"displaylogo":False,"scrollZoom":False,"responsive":True})
 
 @st.fragment(run_every="5s")
 def session_panel():

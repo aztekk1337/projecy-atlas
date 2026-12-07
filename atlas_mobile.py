@@ -1,0 +1,67 @@
+"""Responsive command-center styles. No trading or data dependencies."""
+import streamlit as st
+
+MOBILE_CSS = """
+<style>
+@media (max-width: 700px) {
+    .block-container {
+        width: 100%; max-width: 100%; box-sizing: border-box;
+        padding-left: max(12px, env(safe-area-inset-left, 0px));
+        padding-right: max(12px, env(safe-area-inset-right, 0px));
+        padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+    }
+    .atlas-hero { margin-bottom: 0; }
+    .atlas-tag, .atlas-pilot { overflow-wrap: anywhere; }
+    .atlas-section { margin: 12px 0 4px; padding-top: 9px; }
+    [data-testid="stVerticalBlock"] { gap: .7rem; min-width: 0; }
+    [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; gap: 8px !important; min-width: 0; }
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+        flex: 1 1 calc(50% - 8px) !important;
+        min-width: 0 !important; width: auto !important; max-width: 100%;
+    }
+    [data-testid="stMetric"] { min-width: 0; padding: 10px 9px; }
+    [data-testid="stMetricValue"] { font-size: clamp(1.15rem, 5.4vw, 1.75rem); }
+    [data-testid="stMetricValue"] > div,
+    [data-testid="stMetricLabel"] p,
+    [data-testid="stMetricDelta"] > div {
+        overflow-wrap: anywhere; white-space: normal; text-overflow: clip;
+    }
+    [data-testid="stMetricLabel"] { min-height: 0; }
+    .stButton button, .stDownloadButton button {
+        width: 100%; min-height: 44px; white-space: normal;
+        padding: 8px 10px; line-height: 1.2;
+    }
+    [data-baseweb="input"] input, [data-baseweb="select"] input,
+    [data-baseweb="select"] [role="combobox"], textarea { font-size: 16px !important; }
+    [data-baseweb="input"], [data-baseweb="select"] > div { min-height: 44px; }
+    [data-testid="stRadio"] label, [data-testid="stCheckbox"] label,
+    [data-testid="stToggle"] label { min-height: 44px; align-items: center; }
+    .st-key-atlas_module [role="radiogroup"] {
+        display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 5px !important;
+    }
+    .st-key-atlas_module [role="radiogroup"] label {
+        margin: 0 !important; padding: 6px 3px !important;
+        min-height: 46px; min-width: 0; justify-content: center;
+    }
+    .st-key-atlas_module [role="radiogroup"] label p {
+        font-size: clamp(10px, 3.1vw, 13px); letter-spacing: 0; white-space: nowrap;
+    }
+    .st-key-atlas_module [role="radiogroup"] label > div:first-child { flex-shrink: 0; }
+    [data-testid="stPlotlyChart"], [data-testid="stDataFrame"] { min-width: 0; max-width: 100%; }
+    [data-testid="stMarkdownContainer"] p { overflow-wrap: anywhere; }
+    .aztekk-watermark { bottom: calc(58px + env(safe-area-inset-bottom, 0px)); opacity: .8; }
+}
+@media (max-width: 359px) {
+    [data-testid="stHorizontalBlock"] > [data-testid="stColumn"],
+    [data-testid="stHorizontalBlock"] > [data-testid="column"] {
+        flex-basis: 100% !important;
+    }
+    .st-key-atlas_module [role="radiogroup"] label { gap: 2px; }
+}
+</style>
+"""
+
+def apply_mobile_styles():
+    st.markdown(MOBILE_CSS, unsafe_allow_html=True)
