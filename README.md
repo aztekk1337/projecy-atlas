@@ -24,3 +24,6 @@ Larger winter particles, compact mobile header and watermark, collapsible simula
 
 ## Command center / ORACLE GUI preview
 ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switching modules pauses the previous browser-session scanner; re-arm explicitly when returning. Existing session balances and trading histories remain separate and retained for the connected session. Independent GitHub scheduled scans are unchanged. Oracle is a design-only preview with a synthetic chart, optional static example values, disabled paper buttons and readiness checklist. No Kalshi API, credentials, model, settlement, simulated execution or real orders are implemented. Contract types are illustrative and not verified offerings. Oracle controls do not change either existing engine.
+
+### Mobile command center
+Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle keeps its two probability cards side-by-side. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.

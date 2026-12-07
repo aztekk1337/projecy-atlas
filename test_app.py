@@ -13,6 +13,18 @@ def sample_quote(symbol):
     return dict(price=float(close.iloc[-1]),fast=float(frame.SMA50.iloc[-1]),slow=float(frame.SMA200.iloc[-1]),date=str(index[-1].date()),chart=frame),""
 
 class AppSmokeTest(unittest.TestCase):
+    def test_mobile_styles_loaded(self):
+        from atlas_mobile import MOBILE_CSS
+        self.assertIn("min-height: 44px",MOBILE_CSS)
+        self.assertIn("repeat(3, minmax(0, 1fr))",MOBILE_CSS)
+        self.assertIn("safe-area-inset-bottom",MOBILE_CSS)
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+            app=AppTest.from_file("app.py",default_timeout=30).run()
+            self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
+            app.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
+
     def test_dashboard_renders_without_network(self):
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
             app = AppTest.from_file("app.py", default_timeout=30).run()

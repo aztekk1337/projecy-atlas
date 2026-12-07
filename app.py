@@ -65,9 +65,11 @@ st.markdown("""<style>
 .st-key-atlas_module [role="radiogroup"] label:has(input:checked){background:linear-gradient(135deg,#521224,#260b19);border-color:#f36b82;box-shadow:0 0 15px #ed31562a}
 @media(max-width:600px){.st-key-atlas_module [role="radiogroup"] label{padding:7px 2px;gap:3px}.st-key-atlas_module [role="radiogroup"] label p{font-size:12px}}
 </style>""", unsafe_allow_html=True)
+from atlas_mobile import apply_mobile_styles
+apply_mobile_styles()
 module = st.radio("Command center", ["ATLAS", "BLOODHUNT", "ORACLE"],
                   horizontal=True, key="atlas_module", label_visibility="collapsed")
-st.caption("Session scanners run only in their own module. Switching modules pauses the previous session scanner; independent GitHub schedules are unaffected.")
+st.caption("Switching modules pauses session scanners. GitHub schedules stay active.")
 # Keep research preferences across module switches, but never silently re-arm orders.
 if module != "ATLAS":
     for key in ("atlas_watchlist", "atlas_ticker", "atlas_chart_range", "atlas_chart_style"):
@@ -130,8 +132,8 @@ def chart(item, symbol, days, candles):
         fig.add_trace(go.Scatter(x=frame.index, y=frame.Close, name="Adjusted close", mode="lines", line=dict(color="#ff657a", width=2)))
     for col, color in (("SMA50", "#e4b35f"), ("SMA200", "#a782d1")):
         fig.add_trace(go.Scatter(x=frame.index, y=frame[col], mode="lines", name=col, line=dict(color=color, width=1.5)))
-    fig.update_layout(template="plotly_dark", paper_bgcolor="#100910", plot_bgcolor="#100910", font=dict(color="#f3e7e9"), margin=dict(l=10,r=10,t=10,b=10), height=390, uirevision=f'{symbol}-{days}-{candles}', xaxis_rangeslider_visible=False, hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0), yaxis=dict(side="right", gridcolor="#39202b", tickprefix="$"), xaxis=dict(gridcolor="#39202b"))
-    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "scrollZoom": True})
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#100910", plot_bgcolor="#100910", font=dict(color="#f3e7e9"), margin=dict(l=10,r=10,t=10,b=10), height=330, uirevision=f'{symbol}-{days}-{candles}', xaxis_rangeslider_visible=False, hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0), yaxis=dict(side="right", gridcolor="#39202b", tickprefix="$"), xaxis=dict(gridcolor="#39202b"))
+    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "scrollZoom": False, "responsive": True})
 
 def scan_status(label, active=False):
     from bloodhunt_ui import radar

@@ -37,13 +37,13 @@ def oracle_panel():
     @keyframes oracle-orbit{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.oracle-seal::before{animation:none}}
     .oracle-state{display:inline-block;position:relative;z-index:1;margin-top:14px;border:1px solid #9f657d;color:#f2bad1;border-radius:4px;padding:5px 8px;font-size:.65rem;letter-spacing:.12em;background:#1b0a15}
-    .oracle-probs{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:5px 0 10px}
+    .oracle-probs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:5px 0 10px}
     .oracle-prob{border:1px solid #593140;background:#170c16;border-radius:5px;padding:12px}
-    .oracle-prob small{display:block;font-size:.72rem;color:#d8bdcc}
+    .oracle-prob small{display:block;font-size:.72rem;color:#d8bdcc;overflow-wrap:anywhere;line-height:1.3}
     .oracle-prob strong{display:block;font-size:clamp(1.7rem,5vw,2.5rem);font-variant-numeric:tabular-nums}
     .oracle-meter{height:7px;border-radius:5px;overflow:hidden;display:flex;background:#321723;margin-bottom:6px}
     .oracle-meter i{display:block;height:100%}
-    @media(max-width:600px){.oracle-hero{padding:17px 13px}.oracle-seal{opacity:.42;right:-19px;width:104px;height:104px}.oracle-sub{max-width:83%}.oracle-prob{padding:9px}}
+    @media(max-width:600px){.oracle-hero{padding:17px 13px}.oracle-seal{opacity:.42;right:-19px;width:104px;height:104px}.oracle-sub{max-width:83%}.oracle-prob{padding:9px}.oracle-probs{gap:7px}.oracle-overline{font-size:.63rem;letter-spacing:.1em}.oracle-title{font-size:clamp(1.45rem,6.5vw,2.2rem)}.oracle-state{letter-spacing:.06em}}
     </style>
     <div class="oracle-hero">
     <div class="oracle-seal" aria-hidden="true"></div>
@@ -71,7 +71,7 @@ def oracle_panel():
         a.metric("Example market YES price","59¢")
         b.metric("Example expiration","08:42")
         st.caption("Fixed mock values; not a forecast, actual quote, or running countdown. All assets share the same design fixture.")
-        st.plotly_chart(preview_chart(),use_container_width=True,config={"displaylogo":False})
+        st.plotly_chart(preview_chart(),use_container_width=True,config={"displaylogo":False,"scrollZoom":False,"responsive":True})
         st.caption("Synthetic chart — not actual market data or projected prices.")
     else:
         a,b=st.columns(2)
