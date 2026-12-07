@@ -101,6 +101,9 @@ def session_panel():
             radar(True)
         try:
             pools,errors=feed()
+            with slot.container():
+                st.markdown("**ANALYZING — screening pools and checking paper positions**")
+                radar(True)
             run_scan(state,pools,errors,dex_quote,auto=auto)
         except Exception as exc:
             state["telemetry"]={"at":datetime.now(timezone.utc).isoformat(),"status":"SCAN ERROR","discovered":0,"qualified":0,"rejections":{},"decisions":["Scan interrupted; inspect logs"],"errors":[type(exc).__name__],"new_trades":0}
@@ -108,6 +111,10 @@ def session_panel():
         finally:
             st.session_state.bloodhunt_attempt=time.monotonic()
             remaining=INTERVAL
+            t=state.get("telemetry")
+            if t:
+                events=st.session_state.get("bloodhunt_scan_events",[])
+                st.session_state.bloodhunt_scan_events=([dict(t)]+events)[:20]
     with slot.container():
         st.markdown("**AUTO ARMED — "+("HOLDING" if state["positions"] else "WAITING FOR NEXT SCAN")+"**" if auto else "**IDLE — automatic paper orders paused**")
         radar(False)
@@ -117,6 +124,10 @@ def session_panel():
             st.progress(min(1.0,max(0.0,1-remaining/INTERVAL)))
     st.caption("Activity refreshes every 5 seconds while connected; scans run about every 3 minutes. Research scans may reuse cached market data. Closing the terminal stops session scans.")
     display_scan(state)
+    events=st.session_state.get("bloodhunt_scan_events",[])
+    if events:
+        with st.expander("Recent scanner activity"):
+            st.dataframe(pd.DataFrame([{"UTC":e["at"],"Outcome":e["status"],"Pools":e["discovered"],"Qualified":e["qualified"],"Paper orders":e["new_trades"]} for e in events]),hide_index=True)
     metrics(state,"Session")
     pool_chart(state.get("candidates",[]))
     st.download_button("Export BLOODHUNT session",json.dumps(state,indent=2),"bloodhunt_session.json","application/json")

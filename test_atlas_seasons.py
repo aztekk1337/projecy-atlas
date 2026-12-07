@@ -16,6 +16,8 @@ class SeasonalTests(unittest.TestCase):
             self.assertEqual(resolve_month(value,11),11)
     def test_holidays(self):
         self.assertIn("❄",overlay(12))
+        self.assertIn("--size:22px",overlay(12))
+        self.assertIn("opacity:.78",overlay(12))
         self.assertIn("🍁",overlay(11))
         self.assertIn("🦇",overlay(10))
     def test_branding_all_months(self):

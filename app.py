@@ -1,4 +1,5 @@
 import math
+import time
 import re
 from datetime import datetime, timezone
 import pandas as pd
@@ -42,7 +43,7 @@ st.markdown("""<style>
 .stButton button:focus-visible {outline:2px solid #ffb0bb;outline-offset:3px;}
 .aztekk-watermark {position:fixed;right:18px;bottom:72px;z-index:9999;pointer-events:none;display:flex;align-items:center;gap:8px;background:#090509dc;border:1px solid #923044;border-radius:5px;padding:8px 12px;color:#ff8d9c;box-shadow:0 0 18px #b7203544; font:700 17px Georgia,serif;letter-spacing:.15em;text-shadow:0 0 12px #e52b48;}
 .aztekk-watermark svg {width:30px;height:16px;fill:#ed4760;}
-@media(max-width:600px){.aztekk-watermark{right:12px;bottom:76px;font-size:14px;padding:7px 9px;}}
+@media(max-width:600px){.aztekk-watermark{right:8px;bottom:calc(65px + env(safe-area-inset-bottom, 0px));font-size:10px;padding:4px 6px;gap:4px;opacity:.9}.aztekk-watermark svg{width:17px;height:10px}.atlas-hero{padding:17px 13px;margin-bottom:0}.atlas-name{font-size:clamp(1.65rem,7vw,2.5rem);margin:9px 0}.atlas-sigil{margin-top:8px}.atlas-pilot{margin-top:12px}.atlas-section{margin:12px 0 5px}.block-container{padding-top:2.5rem;padding-bottom:6rem}[data-testid="stVerticalBlock"]{gap:.65rem}}
 </style>""", unsafe_allow_html=True)
 st.markdown("""
 <div class="aztekk-watermark" aria-label="Aztekk logo"><svg viewBox="0 0 80 40" aria-hidden="true"><path d="M40 14L35 5L34 16C24 4 14 3 0 5C9 12 9 21 7 30C19 21 26 25 30 34L40 27L50 34C54 25 61 21 73 30C71 21 71 12 80 5C66 3 56 4 46 16L45 5Z"/></svg>AZTEKK</div>
@@ -63,7 +64,8 @@ def section(label, title):
     st.subheader(title)
 
 st.success("PAPER ONLY — no brokerage connection or live orders")
-st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
+with st.expander("Simulation limitations"):
+    st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
 if "atlas_account" not in st.session_state:
     st.session_state.atlas_account = fresh()
     # Migrate earlier session-only portfolio if present.
@@ -102,10 +104,15 @@ def chart(item, symbol, days, candles):
         fig.add_trace(go.Scatter(x=frame.index, y=frame.Close, name="Adjusted close", mode="lines", line=dict(color="#ff657a", width=2)))
     for col, color in (("SMA50", "#e4b35f"), ("SMA200", "#a782d1")):
         fig.add_trace(go.Scatter(x=frame.index, y=frame[col], mode="lines", name=col, line=dict(color=color, width=1.5)))
-    fig.update_layout(template="plotly_dark", paper_bgcolor="#100910", plot_bgcolor="#100910", font=dict(color="#f3e7e9"), margin=dict(l=10,r=10,t=10,b=10), height=390, xaxis_rangeslider_visible=False, hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0), yaxis=dict(side="right", gridcolor="#39202b", tickprefix="$"), xaxis=dict(gridcolor="#39202b"))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#100910", plot_bgcolor="#100910", font=dict(color="#f3e7e9"), margin=dict(l=10,r=10,t=10,b=10), height=390, uirevision=f'{symbol}-{days}-{candles}', xaxis_rangeslider_visible=False, hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0), yaxis=dict(side="right", gridcolor="#39202b", tickprefix="$"), xaxis=dict(gridcolor="#39202b"))
     st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "scrollZoom": True})
 
-@st.fragment(run_every="60s")
+def scan_status(label, active=False):
+    from bloodhunt_ui import radar
+    st.markdown("**"+label+"**")
+    radar(active)
+
+@st.fragment(run_every="5s")
 def terminal():
     section("01 / TELEMETRY", "Virtual portfolio")
     auto = st.toggle("Auto scan while this session is connected", value=False, key="atlas_auto")
@@ -114,15 +121,56 @@ def terminal():
     watchlist_valid = 0 < len(watchlist) <= 8 and all(valid_symbol(x) for x in watchlist)
     if not watchlist_valid:
         st.warning("Enter 1–8 valid tickers. Auto scan is paused.")
-    if auto and watchlist_valid:
+    status = st.empty()
+    now = time.monotonic()
+    last = st.session_state.get("atlas_attempt")
+    remaining = max(0, 60-(now-last)) if last is not None else 0
+    if auto and watchlist_valid and remaining <= 0:
         symbols = list(dict.fromkeys([*account["positions"], *watchlist]))
-        with st.spinner("Scanning completed daily bars…"):
-            decisions = scan(account, {x: cached_quote(x)[0] for x in symbols}, watchlist)
-        st.caption("Automatic scan: every 60 seconds while connected, at most one evaluation per daily bar.")
-        with st.expander("Latest scan decisions"):
-            st.json(decisions)
+        with status.container():
+            scan_status("SCANNING / ANALYZING DAILY BARS", True)
+        before = len(account["history"])
+        try:
+            quotes = {x: cached_quote(x)[0] for x in symbols}
+            decisions = scan(account, quotes, watchlist)
+            unavailable = sum(q is None for q in quotes.values())
+            outcome = "FEED ERROR" if unavailable == len(symbols) else (
+                "PAPER ORDER RECORDED" if len(account["history"]) > before else "NO NEW ORDER")
+            event = {"at":datetime.now(timezone.utc).isoformat(), "status":outcome,
+                     "checked":len(symbols), "unavailable":unavailable,
+                     "orders":len(account["history"])-before, "decisions":decisions}
+        except Exception as exc:
+            event = {"at":datetime.now(timezone.utc).isoformat(), "status":"SCAN ERROR",
+                     "checked":None, "unavailable":None, "orders":len(account["history"])-before,
+                     "decisions":{"Error":type(exc).__name__}}
+        events = st.session_state.get("atlas_scan_events", [])
+        st.session_state.atlas_scan_events = ([event]+events)[:20]
+        st.session_state.atlas_attempt = time.monotonic()
+        remaining = 60
+    with status.container():
+        if auto and watchlist_valid:
+            scan_status("AUTO ARMED / HOLDING" if account["positions"] else "AUTO ARMED / WAITING")
+            seconds = math.ceil(remaining)
+            st.caption(f"Next session scan in about {seconds//60}:{seconds%60:02d}")
+            st.progress(min(1.0, max(0.0, 1-remaining/60)))
+        else:
+            st.markdown("**IDLE / AUTO SCAN PAUSED**")
+    st.caption("Dashboard refreshes every 5 seconds while connected; daily-bar scans approximately every 60 seconds. Quotes are cached for 5 minutes; each symbol is evaluated at most once per daily bar.")
+    events = st.session_state.get("atlas_scan_events", [])
+    if events:
+        latest = events[0]
+        st.caption(f"Last attempt (UTC): {latest['at']} · {latest['status']}")
+        a,b,c = st.columns(3)
+        a.metric("Tickers checked", latest["checked"] if latest["checked"] is not None else "—")
+        b.metric("Unavailable", latest["unavailable"] if latest["unavailable"] is not None else "—")
+        c.metric("Paper orders", latest["orders"])
+        with st.expander("Latest scan decisions", expanded=True):
+            for ticker, decision in latest["decisions"].items():
+                st.write(f"{ticker}: {decision}")
+        with st.expander("Recent scanner activity"):
+            st.dataframe(pd.DataFrame([{k:v for k,v in e.items() if k!="decisions"} for e in events]), hide_index=True)
     else:
-        st.caption("Session auto trading paused.")
+        st.caption("No session scan recorded yet. Arm auto scan to begin.")
     symbol = st.text_input("Market ticker", "SPY").strip().upper()
     item, problem = cached_quote(symbol) if valid_symbol(symbol) else (None, "Enter a valid ticker.")
     a,b = st.columns(2)
@@ -169,7 +217,7 @@ def terminal():
         st.write("No paper positions.")
     section("05 / NIGHT LOG","Trading activity")
     if account["history"]:
-        history=pd.DataFrame(account["history"])
+        history=pd.DataFrame(list(reversed(account["history"])))
         st.dataframe(history, hide_index=True)
         st.download_button("Export trade log (CSV)", history.to_csv(index=False), "atlas_paper_trades.csv","text/csv")
     else:
@@ -179,23 +227,40 @@ def terminal():
     if st.checkbox("Confirm reset", disabled=auto) and st.button("Reset to $50", disabled=auto):
         st.session_state.atlas_account = fresh()
         st.session_state.atlas_notice = ""
+        for key in ("atlas_scan_events", "atlas_attempt"):
+            st.session_state.pop(key, None)
         st.rerun()
 
 terminal()
-section("06 / AUTONOMOUS NIGHT WATCH", "Scheduled paper account")
-st.caption("Separate public demo account. GitHub Actions can scan a fixed watchlist when Streamlit is closed. Its simulated ledger is public; no private session trades or credentials are written.")
-remote = scheduled_account()
-if remote:
-    st.metric("Scheduled virtual cash", f"${remote['cash']:,.2f}")
-    st.write("Last completed scan:", remote.get("last_scan","Not run"))
-    st.write("Open positions:", remote.get("positions",{}))
-    st.write("Last decisions:", remote.get("decisions",{}))
-    if remote.get("history"):
-        st.dataframe(pd.DataFrame(remote["history"]), hide_index=True)
-else:
-    st.info("Scheduled ledger unavailable or not initialized.")
-st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
-st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
+@st.fragment(run_every="30s")
+def scheduled_panel():
+    section("06 / AUTONOMOUS NIGHT WATCH", "Scheduled paper account")
+    st.caption("Separate public demo account. GitHub Actions can scan a fixed watchlist when Streamlit is closed. Its simulated ledger is public; no private session trades or credentials are written.")
+    remote = scheduled_account()
+    if remote:
+        st.metric("Scheduled virtual cash", f"${remote['cash']:,.2f}")
+        stamp = remote.get("last_scan")
+        st.write("Last completed scan (UTC):", stamp or "Not run")
+        if stamp:
+            try:
+                age = max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(stamp)).total_seconds())
+                st.caption(f"Last completed scan: {int(age//60)} minutes ago")
+                if age > 26*3600:
+                    st.warning("No completed scan in over 26 hours. Check GitHub Actions for delays or failures.")
+            except (ValueError, TypeError):
+                st.caption("Scan timestamp unavailable.")
+        st.write("Open positions:", remote.get("positions",{}))
+        st.write("Last decisions:", remote.get("decisions",{}))
+        if remote.get("history"):
+            st.dataframe(pd.DataFrame(remote["history"]), hide_index=True)
+    else:
+        st.info("Scheduled ledger unavailable or not initialized.")
+    st.markdown("[View Atlas workflow runs](https://github.com/aztekk1337/projecy-atlas/actions/workflows/atlas-paper.yml)")
+    st.caption("Public ledger refreshes every 30 seconds (60-second cache). Scheduled scan: once daily; exact timing not guaranteed.")
+    st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
+    st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
+
+scheduled_panel()
 
 section("07 / BLOODHUNT", "On-chain intelligence")
 from bloodhunt_ui import scanner
