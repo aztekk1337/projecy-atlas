@@ -72,7 +72,7 @@ module = st.radio("Command center", ["ATLAS", "BLOODHUNT", "ORACLE"],
 st.caption("Switching modules pauses session scanners. GitHub schedules stay active.")
 # Keep research preferences across module switches, but never silently re-arm orders.
 if module != "ATLAS":
-    for key in ("atlas_watchlist", "atlas_ticker", "atlas_chart_range", "atlas_chart_style"):
+    for key in ("atlas_watchlist", "atlas_ticker", "atlas_chart_range", "atlas_chart_style", "atlas_intraday"):
         if key in st.session_state:
             st.session_state[key] = st.session_state[key]
     st.session_state["atlas_auto"] = False
@@ -210,6 +210,9 @@ def terminal():
     else:
         b.metric("Estimated equity", "Unavailable")
     section("02 / MARKET SCANNER", "Asset research")
+    if st.toggle("Show intraday reference", value=False, key="atlas_intraday"):
+        from live_ui import show_reference
+        show_reference(symbol)
     if item:
         st.metric(symbol, f"${item['price']:,.6g}")
         st.caption("Adjusted daily close • "+item["date"]+" • USD")
