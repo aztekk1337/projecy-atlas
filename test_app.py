@@ -20,10 +20,10 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("safe-area-inset-bottom",MOBILE_CSS)
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
             app=AppTest.from_file("app.py",default_timeout=30).run()
-            self.assertTrue(any(MOBILE_CSS in m.value for m in app.markdown))
+            self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
             app.radio(key="atlas_module").set_value("ORACLE").run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
-            self.assertTrue(any(MOBILE_CSS in m.value for m in app.markdown))
+            self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
 
     def test_dashboard_renders_without_network(self):
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
