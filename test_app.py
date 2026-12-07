@@ -21,5 +21,18 @@ class AppSmokeTest(unittest.TestCase):
             self.assertTrue(any(b.label=="Paper BUY" for b in app.button))
             self.assertTrue(any(b.label=="Paper SELL" for b in app.button))
 
+    def test_bloodhunt_panel_renders(self):
+        from bloodhunt_engine import fresh
+        from test_bloodhunt import p
+        from bloodhunt_telemetry import run_scan
+        state=fresh()
+        run_scan(state,[p(liquidity=1)],[],lambda _:None,auto=False)
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("bloodhunt_ui.remote",return_value=state):
+            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app.checkbox(key="bloodhunt_open").check().run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertTrue(any(m.label=="Pools found" and m.value=="1" for m in app.metric))
+            self.assertTrue(any(m.label=="Rejected" and m.value=="1" for m in app.metric))
+
 if __name__=="__main__":
     unittest.main()
