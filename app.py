@@ -35,8 +35,12 @@ st.markdown("""<style>
 .atlas-orbit::before {content:"";position:absolute;inset:15px;border:1px dashed #ad354b77;border-radius:50%;transform:scaleY(.45) rotate(-28deg);}
 .atlas-pilot {background:#1b090e;box-shadow:inset 0 0 14px #a6223820;}
 .stButton button:focus-visible {outline:2px solid #ffb0bb;outline-offset:3px;}
+.aztekk-watermark {position:fixed;right:18px;bottom:72px;z-index:9999;pointer-events:none;display:flex;align-items:center;gap:8px;background:#090509dc;border:1px solid #923044;border-radius:5px;padding:8px 12px;color:#ff8d9c;box-shadow:0 0 18px #b7203544; font:700 17px Georgia,serif;letter-spacing:.15em;text-shadow:0 0 12px #e52b48;}
+.aztekk-watermark svg {width:30px;height:16px;fill:#ed4760;}
+@media(max-width:600px){.aztekk-watermark{right:12px;bottom:76px;font-size:14px;padding:7px 9px;}}
 </style>""", unsafe_allow_html=True)
 st.markdown("""
+<div class="aztekk-watermark" aria-label="Aztekk logo"><svg viewBox="0 0 80 40" aria-hidden="true"><path d="M40 14L35 5L34 16C24 4 14 3 0 5C9 12 9 21 7 30C19 21 26 25 30 34L40 27L50 34C54 25 61 21 73 30C71 21 71 12 80 5C66 3 56 4 46 16L45 5Z"/></svg>AZTEKK</div>
 <div class="atlas-hero">
 <div class="atlas-orbit"></div>
 <div class="atlas-kicker">✦ ATLAS SYSTEMS / CRIMSON PROTOCOL</div>
