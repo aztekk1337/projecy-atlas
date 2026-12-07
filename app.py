@@ -231,6 +231,12 @@ def terminal():
             st.session_state.pop(key, None)
         st.rerun()
 
+if st.checkbox("Open fast paper replay", key="atlas_replay_open"):
+    from atlas_replay import replay_panel
+    replay_panel()
+else:
+    st.session_state.pop("atlas_replay_source", None)
+
 terminal()
 @st.fragment(run_every="30s")
 def scheduled_panel():
