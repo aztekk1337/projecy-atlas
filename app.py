@@ -193,3 +193,11 @@ else:
     st.info("Scheduled ledger unavailable or not initialized.")
 st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
 st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
+
+section("07 / BLOODHUNT", "On-chain intelligence")
+from bloodhunt_ui import scanner
+# Load scanner by explicit user choice; the stock dashboard stays fast.
+if st.checkbox("Open BLOODHUNT terminal",key="bloodhunt_open"):
+    scanner()
+else:
+    st.caption("Open the terminal to discover new and trending DEX pools and control session paper scanning.")
