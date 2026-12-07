@@ -90,7 +90,8 @@ def scheduled_account():
         return None
 
 def chart(item, symbol, days, candles):
-    frame = item["chart"].tail(days)
+    full = item["chart"]
+    frame = full.loc[full.index >= full.index[-1] - pd.Timedelta(days=days)]
     fig = go.Figure()
     if candles:
         fig.add_trace(go.Candlestick(x=frame.index, open=frame.Open, high=frame.High, low=frame.Low, close=frame.Close, name="Adjusted OHLC", increasing_line_color="#42c6a5", decreasing_line_color="#f34b65"))
@@ -151,13 +152,13 @@ def terminal():
     a,b,c = st.columns(3)
     if a.button("Paper BUY", disabled=auto or item is None or bool(account["positions"]) or amount>account["cash"]):
         st.session_state.atlas_notice = execute(account,symbol,item,"BUY",amount)
-        st.rerun(scope="fragment")
+        st.rerun()
     if b.button("Paper SELL", disabled=auto or item is None or symbol not in account["positions"]):
         st.session_state.atlas_notice = execute(account,symbol,item,"SELL")
-        st.rerun(scope="fragment")
+        st.rerun()
     if c.button("Evaluate signal", disabled=auto or item is None):
         st.session_state.atlas_notice = evaluate(account,symbol,item)
-        st.rerun(scope="fragment")
+        st.rerun()
     section("04 / ASSET MANIFEST","Positions")
     if account["positions"]:
         st.dataframe(pd.DataFrame([{"Ticker":x,"Shares":q,"Reference price":marks[x]["price"] if marks[x] else None} for x,q in account["positions"].items()]), hide_index=True)
