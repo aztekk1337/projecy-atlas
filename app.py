@@ -55,6 +55,9 @@ st.markdown("""
 <div class="atlas-pilot">COMMANDER / AZTEKK</div>
 </div>
 """, unsafe_allow_html=True)
+from atlas_seasons import seasonal_controls
+seasonal_controls()
+
 def section(label, title):
     st.markdown(f'<div class="atlas-section">{label}</div>', unsafe_allow_html=True)
     st.subheader(title)
