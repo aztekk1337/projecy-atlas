@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Atlas local month</title></head>
+<body style="margin:0"><script>
+(() => {
+  let previous = null;
+  function send(type, data) {
+    window.parent.postMessage({isStreamlitMessage:true,type,...data},"*");
+  }
+  function publish() {
+    const month = new Date().getMonth()+1;
+    if (month !== previous) {
+      previous=month;
+      send("streamlit:setComponentValue",{value:month,dataType:"json"});
+    }
+  }
+  window.addEventListener("message", event => {
+    if(event.source!==window.parent || event.data?.type!=="streamlit:render") return;
+    send("streamlit:setFrameHeight",{height:0});
+    publish();
+  });
+  send("streamlit:componentReady",{apiVersion:1});
+  setInterval(publish,60000);
+  document.addEventListener("visibilitychange",() => {if(!document.hidden) publish();});
+})();
+</script></body></html>
