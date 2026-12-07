@@ -23,7 +23,7 @@
     "BTC-USD": "2026-12-06",
     "ETH-USD": "2026-12-06"
   },
-  "last_scan": "2026-12-07T08:09:47.944307+00:00",
+  "last_scan": "2026-12-07T08:31:25.779695+00:00",
   "decisions": {
     "SPY": "Skipped: already evaluated this bar or a newer one.",
     "QQQ": "Skipped: already evaluated this bar or a newer one.",
