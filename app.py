@@ -8,34 +8,41 @@ SYMBOLS = ("SPY", "QQQ")
 START = 50.0
 LIMIT = 10.0
 
-st.set_page_config(page_title="Project Atlas | AZTEKK", page_icon="🪐", layout="wide")
+st.set_page_config(page_title="Project Atlas | AZTEKK", page_icon="🦇", layout="wide")
 st.markdown("""<style>
-.stApp {background: radial-gradient(ellipse at 85% 12%, #242350 0%, transparent 38%), radial-gradient(ellipse at 5% 65%, #073244 0%, transparent 42%), #060b18; color:#e4ebff;}
-.stApp::before {content:""; position:fixed; inset:0; pointer-events:none; opacity:.45; background-image:radial-gradient(1px 1px at 30px 40px,#9adfff 95%,transparent),radial-gradient(1px 1px at 110px 150px,#c4b5fd 95%,transparent),radial-gradient(1px 1px at 180px 70px,#ffffff 95%,transparent);background-size:220px 190px;}
+.stApp {background: radial-gradient(ellipse at 85% 12%, #400911 0%, transparent 38%), radial-gradient(ellipse at 5% 65%, #20040a 0%, transparent 42%), #070509; color:#f3e7e9;}
+.stApp::before {content:""; position:fixed; inset:0; pointer-events:none; opacity:.45; background-image:radial-gradient(1px 1px at 30px 40px,#fa405f 95%,transparent),radial-gradient(1px 1px at 110px 150px,#a33148 95%,transparent),radial-gradient(1px 1px at 180px 70px,#ffffff 95%,transparent);background-size:220px 190px;}
 .block-container {max-width:1080px;padding-top:2rem;padding-bottom:3rem;position:relative;}
 [data-testid="stHeader"] {background:transparent;}
-.atlas-hero {position:relative;overflow:hidden;border:1px solid #344b75;border-radius:22px;padding:32px 25px;background:linear-gradient(125deg,#101d36 0%,#12132c 65%,#241b45 100%);margin-bottom:18px;}
-.atlas-orbit {position:absolute;width:190px;height:190px;right:-25px;top:-45px;border:1px solid #6c9df177;border-radius:50%;box-shadow:0 0 0 22px #4b7eb713,0 0 0 42px #4b7eb70d;pointer-events:none;}
-.atlas-orbit::after {content:"";position:absolute;inset:39px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#b9eaff,#2576aa 35%,#24204c 70%);box-shadow:0 0 30px #80d7ff66;}
-.atlas-kicker {color:#8fe9ff;letter-spacing:.22em;font-size:.72rem;font-weight:700;}
-.atlas-name {position:relative;font-size:clamp(2rem,6vw,3.8rem);font-weight:800;letter-spacing:-.055em;line-height:1.05;margin:14px 0;color:#f2f6ff;}
-.atlas-tag {position:relative;color:#b7c7e9;font-size:.9rem;}
-.atlas-pilot {display:inline-block;margin-top:20px;padding:7px 12px;border:1px solid #5d72a5;border-radius:6px;color:#c5f3ff;font-size:.75rem;letter-spacing:.12em;}
-.atlas-section {color:#b3eaff;letter-spacing:.15em;font-size:.73rem;font-weight:700;margin:24px 0 9px;padding-top:12px;border-top:1px solid #344b75;}
-[data-testid="stMetric"] {background:linear-gradient(140deg,#152338,#10182d);border:1px solid #304969;border-radius:14px;padding:16px;}
-[data-testid="stMetricValue"] {color:#a6f3ff;}
-[data-testid="stVerticalBlockBorderWrapper"] {border-color:#344b75;}
-.stButton button {border-radius:10px;border:1px solid #58cbe4;background:#15374c;color:#c5f5ff;font-weight:700;}
-.stButton button:hover {background:#23526a;color:white;border-color:#b1f3ff;}
+.atlas-hero {position:relative;overflow:hidden;border:1px solid #57212d;border-radius:5px;padding:32px 25px;background:linear-gradient(125deg,#210b14 0%,#0e080d 65%,#380812 100%);margin-bottom:18px;}
+.atlas-orbit {position:absolute;width:190px;height:190px;right:-25px;top:-45px;border:1px solid #e0475577;border-radius:50%;box-shadow:0 0 0 22px #b720351b,0 0 0 42px #b7203510;pointer-events:none;}
+.atlas-orbit::after {content:"";position:absolute;inset:39px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd0bd,#b81f34 35%,#460710 70%);box-shadow:0 0 30px #f7404666;}
+.atlas-kicker {color:#ff6279;letter-spacing:.22em;font-size:.72rem;font-weight:700;}
+.atlas-name {position:relative;font-size:clamp(2rem,6vw,3.8rem);font-weight:800;font-family:Georgia,serif;letter-spacing:.045em;line-height:1.05;text-shadow:0 0 24px #b7203555;margin:14px 0;color:#fff1ee;}
+.atlas-tag {position:relative;color:#d2a7af;font-size:.9rem;}
+.atlas-pilot {display:inline-block;margin-top:20px;padding:7px 12px;border:1px solid #8c3645;border-radius:6px;color:#ffd4d9;font-size:.75rem;letter-spacing:.12em;}
+.atlas-section {color:#ff8999;letter-spacing:.15em;font-size:.73rem;font-weight:700;margin:24px 0 9px;padding-top:12px;border-top:1px solid #57212d;}
+[data-testid="stMetric"] {background:linear-gradient(140deg,#1e1017,#130a10);border:1px solid #50222c;border-radius:6px;padding:16px;}
+[data-testid="stMetricValue"] {color:#ff8191;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-color:#57212d;}
+.stButton button {border-radius:5px;border:1px solid #e44a60;background:#490d1c;color:#ffe5e9;font-weight:700;}
+.stButton button:hover {background:#77172c;color:white;border-color:#ff9ba9;}
 .stButton button:disabled {opacity:.48;}
 @media(max-width:600px){.atlas-hero{padding:24px 18px}.atlas-orbit{opacity:.45;right:-70px}.block-container{padding-top:1rem}}
+.atlas-hero::after {content:"";position:absolute;inset:7px;border:1px solid #9c273440;pointer-events:none;}
+.atlas-sigil {position:relative;display:flex;align-items:center;gap:8px;color:#f16a7f;font-size:.8rem;letter-spacing:.19em;margin-top:12px;}
+.atlas-bat {width:48px;height:24px;display:inline-block;vertical-align:middle;fill:#f16a7f;}
+.atlas-orbit::before {content:"";position:absolute;inset:15px;border:1px dashed #ad354b77;border-radius:50%;transform:scaleY(.45) rotate(-28deg);}
+.atlas-pilot {background:#1b090e;box-shadow:inset 0 0 14px #a6223820;}
+.stButton button:focus-visible {outline:2px solid #ffb0bb;outline-offset:3px;}
 </style>""", unsafe_allow_html=True)
 st.markdown("""
 <div class="atlas-hero">
 <div class="atlas-orbit"></div>
-<div class="atlas-kicker">✦ ATLAS SYSTEMS / MISSION CONTROL</div>
+<div class="atlas-kicker">✦ ATLAS SYSTEMS / CRIMSON PROTOCOL</div>
 <div class="atlas-name">PROJECT ATLAS</div>
-<div class="atlas-tag">Orbital Market Intelligence · AI Research Terminal</div>
+<div class="atlas-tag">Nocturnal Market Intelligence · Blood Moon Terminal</div>
+<div class="atlas-sigil"><svg class="atlas-bat" viewBox="0 0 80 40" aria-hidden="true"><path d="M40 14L35 5L34 16C24 4 14 3 0 5C9 12 9 21 7 30C19 21 26 25 30 34L40 27L50 34C54 25 61 21 73 30C71 21 71 12 80 5C66 3 56 4 46 16L45 5Z"/></svg> BLOOD MOON EDITION</div>
 <div class="atlas-pilot">COMMANDER / AZTEKK</div>
 </div>
 """, unsafe_allow_html=True)
@@ -92,7 +99,7 @@ for symbol, item in data.items():
     st.write(f"SMA50: {item['fast']:.2f} | SMA200: {item['slow']:.2f}")
     st.write("Bullish" if item["fast"] > item["slow"] else "Not bullish")
 
-section("03 / SIMULATION BAY", "Paper trading")
+section("03 / CRIMSON SIMULATION BAY", "Paper trading")
 st.write("$10 maximum entry • one open position • no leverage")
 symbol = st.selectbox("Symbol to evaluate", SYMBOLS)
 if s.notice:
@@ -127,7 +134,7 @@ if st.button("Evaluate daily signal", disabled=missing):
 
 section("04 / ASSET MANIFEST", "Positions")
 st.write(s.positions or "No paper positions.")
-section("05 / FLIGHT LOG", "Trading activity")
+section("05 / NIGHT LOG", "Trading activity")
 if s.history:
     st.dataframe(pd.DataFrame(s.history), hide_index=True)
 else:
@@ -137,5 +144,5 @@ if st.checkbox("Confirm reset of virtual account"):
         for key in ["cash", "positions", "history", "processed", "notice"]:
             del s[key]
         st.rerun()
-st.caption("AZTEKK // ATLAS SYSTEMS · PAPER ONLY")
+st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
 st.caption("Manual simulation at an already observed reference close — not a realistic execution model or backtest.")
