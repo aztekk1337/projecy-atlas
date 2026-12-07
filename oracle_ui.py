@@ -1,5 +1,6 @@
-"""GUI-only Oracle design preview. No API calls, model, settlement or execution."""
+"""Read-only Oracle data and GUI preview. No model, settlement or execution."""
 import streamlit as st
+from live_ui import oracle_live
 import plotly.graph_objects as go
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP")
@@ -50,18 +51,19 @@ def oracle_panel():
     <div class="oracle-overline">03 / AZTEKK SYSTEMS · DIVINATION PROTOCOL</div>
     <div class="oracle-title">PROJECT ORACLE</div>
     <div class="oracle-sub">Cryptocurrency prediction intelligence · Event contract research</div>
-    <div class="oracle-state">◈ GUI PREVIEW / ENGINE OFFLINE</div>
+    <div class="oracle-state">◈ DATA TERMINAL / MODEL OFFLINE</div>
     </div>""",unsafe_allow_html=True)
-    st.info("Design preview only. No Kalshi connection, real quotes, predictions, paper execution or live orders.")
+    st.info("Read-only data terminal. Prediction model, paper settlement and real orders are disabled.")
     a,b=st.columns(2)
-    a.selectbox("Asset preview", ASSETS, key="oracle_asset")
+    a.selectbox("Asset", ASSETS, key="oracle_asset")
     b.selectbox("Contract horizon preview", HORIZONS, key="oracle_horizon")
-    demo=st.toggle("Show illustrative demo values",value=True,key="oracle_demo")
+    demo=st.toggle("Show illustrative demo values",value=False,key="oracle_demo")
     st.markdown("#### 01 / Contract radar")
     asset=st.session_state.oracle_asset
     horizon=st.session_state.oracle_horizon
-    st.markdown(f"**{asset} · {horizon} · Example direction contract**")
-    st.caption("Illustrative contract type; availability, terms and settlement source not yet verified.")
+    st.markdown(f"**{asset} · {horizon}**")
+    if demo:
+        st.caption("Illustrative contract type; not a live contract.")
     if demo:
         st.markdown("""<div class="oracle-probs">
         <div class="oracle-prob"><small>DEMO YES PROBABILITY</small><strong style="color:#55d4af">64%</strong></div>
@@ -77,7 +79,8 @@ def oracle_panel():
         a,b=st.columns(2)
         a.metric("YES probability","—")
         b.metric("NO probability","—")
-        st.caption("Market feed and model not connected.")
+        st.caption("Oracle model not implemented. Reference data is not a model prediction.")
+        oracle_live(asset,horizon)
     st.markdown("#### 02 / Simulation bay")
     a,b=st.columns(2)
     a.metric("Example virtual bankroll","$50.00" if demo else "—")
@@ -92,9 +95,9 @@ def oracle_panel():
     b.metric("Simulated P&L","—")
     st.caption("No historical predictions or settled contracts.")
     with st.expander("Engine readiness",expanded=True):
-        st.write("○ Kalshi market discovery — not connected")
-        st.write("○ Crypto reference feed — not connected")
+        st.write("○ Kalshi market discovery — implemented; operator authorization required")
+        st.write("○ Crypto reference feed — implemented; provider availability varies")
         st.write("○ Probability model — not implemented")
         st.write("○ Paper execution & settlement — not implemented")
         st.write("○ Backtesting & calibration — not implemented")
-    st.caption("ORACLE // AZTEKK · Phase 01: interface only")
+    st.caption("ORACLE // AZTEKK · Phase 02: read-only data")

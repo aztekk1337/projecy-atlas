@@ -94,7 +94,8 @@ def session_panel():
     remaining=max(0,INTERVAL-(now-last)) if last is not None else 0
     manual=st.button("Scan pools now (research)",key="bloodhunt_scan",disabled=auto or (last is not None and now-last<15))
     slot=st.empty()
-    due=auto and remaining<=0
+    research=st.toggle("Auto-refresh research feed (no orders)",value=False,key="bloodhunt_research",disabled=auto)
+    due=(auto or research) and remaining<=0
     if manual or due:
         with slot.container():
             st.markdown("**SCANNING — requesting DEX data**")
@@ -116,11 +117,11 @@ def session_panel():
                 events=st.session_state.get("bloodhunt_scan_events",[])
                 st.session_state.bloodhunt_scan_events=([dict(t)]+events)[:20]
     with slot.container():
-        st.markdown("**AUTO ARMED — "+("HOLDING" if state["positions"] else "WAITING FOR NEXT SCAN")+"**" if auto else "**IDLE — automatic paper orders paused**")
+        st.markdown("**AUTO ARMED — "+("HOLDING" if state["positions"] else "WAITING FOR NEXT SCAN")+"**" if auto else ("**RESEARCH MODE — no paper orders**" if research else "**IDLE — automatic paper orders paused**"))
         radar(False)
-        if auto:
+        if auto or research:
             seconds=int(remaining+.999)
-            st.caption(f"Next session scan in about {seconds//60}:{seconds%60:02d}")
+            st.caption(f"Next {'paper' if auto else 'research'} scan in about {seconds//60}:{seconds%60:02d}")
             st.progress(min(1.0,max(0.0,1-remaining/INTERVAL)))
     st.caption("Activity refreshes every 5 seconds while connected; scans run about every 3 minutes. Research scans may reuse cached market data. Closing the terminal stops session scans.")
     display_scan(state)

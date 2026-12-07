@@ -18,7 +18,7 @@ class AppSmokeTest(unittest.TestCase):
         self.assertIn("min-height: 44px",MOBILE_CSS)
         self.assertIn("repeat(3, minmax(0, 1fr))",MOBILE_CSS)
         self.assertIn("safe-area-inset-bottom",MOBILE_CSS)
-        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
             app=AppTest.from_file("app.py",default_timeout=30).run()
             self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
             app.radio(key="atlas_module").set_value("ORACLE").run()
@@ -26,7 +26,7 @@ class AppSmokeTest(unittest.TestCase):
             self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
 
     def test_dashboard_renders_without_network(self):
-        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
             app = AppTest.from_file("app.py", default_timeout=30).run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertIn("$50.00",[m.value for m in app.metric])
@@ -34,7 +34,7 @@ class AppSmokeTest(unittest.TestCase):
             self.assertTrue(any(b.label=="Paper SELL" for b in app.button))
 
     def test_stock_auto_scan_records_real_activity(self):
-        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
             app=AppTest.from_file("app.py",default_timeout=30).run()
             app.toggle(key="atlas_auto").set_value(True).run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
@@ -48,7 +48,7 @@ class AppSmokeTest(unittest.TestCase):
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
 
     def test_oracle_preview_isolated_and_navigation_keeps_account(self):
-        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
             app=AppTest.from_file("app.py",default_timeout=30).run()
             app.text_input(key="atlas_watchlist").set_value("SPY, BTC-USD").run()
             app.toggle(key="atlas_auto").set_value(True).run()
@@ -58,6 +58,7 @@ class AppSmokeTest(unittest.TestCase):
             self.assertFalse(app.session_state["atlas_auto"])
             self.assertFalse(any(b.label=="Paper BUY" for b in app.button))
             self.assertTrue(all(b.disabled for b in app.button if b.label in ("Paper YES","Paper NO")))
+            app.toggle(key="oracle_demo").set_value(True).run()
             self.assertTrue(any(m.label=="Example virtual bankroll" and m.value=="$50.00" for m in app.metric))
             app.selectbox(key="oracle_asset").set_value("ETH").run()
             app.toggle(key="oracle_demo").set_value(False).run()

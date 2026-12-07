@@ -27,3 +27,6 @@ ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switchin
 
 ### Mobile command center
 Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle keeps its two probability cards side-by-side. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
+
+## Read-only market data phase
+Atlas optionally displays Yahoo Finance one-minute USD reference bars (60-second cache, potentially delayed; stale warning). Daily paper rules unchanged. Oracle defaults to reference data and leaves model estimates blank; labeled demo remains available. Kalshi 15-minute BTC/ETH/SOL/XRP discovery is OFF by default. Only after verifying permitted data use and private access or obtaining redistribution authorization, an operator may set the server environment variable ATLAS_KALSHI_AUTHORIZED=true (not a browser toggle). See https://docs.kalshi.com/welcome and https://kalshi.com/regulatory/agreement. Market midpoint is not a forecast. BLOODHUNT can opt into research-only refreshes without orders. Verify all providers' data-use rights before public hosting. External feeds may be delayed, blocked or rate limited.
