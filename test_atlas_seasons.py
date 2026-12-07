@@ -1,5 +1,5 @@
 import unittest
-from atlas_seasons import THEMES,resolve_month,overlay
+from atlas_seasons import THEMES,BRANDING,resolve_month,overlay,branding
 
 class SeasonalTests(unittest.TestCase):
     def test_all_months(self):
@@ -18,5 +18,18 @@ class SeasonalTests(unittest.TestCase):
         self.assertIn("❄",overlay(12))
         self.assertIn("🍁",overlay(11))
         self.assertIn("🦇",overlay(10))
+    def test_branding_all_months(self):
+        self.assertEqual(set(BRANDING),set(THEMES))
+        for month in THEMES:
+            css=branding(month)
+            self.assertIn(BRANDING[month][0],css)
+            self.assertIn(".atlas-hero",css)
+            self.assertIn(".atlas-orbit::after",css)
+            self.assertIn(".aztekk-watermark::after",css)
+            self.assertIn(BRANDING[month][2],css)
+    def test_winter_and_halloween_branding(self):
+        self.assertIn("CRIMSON WINTER EDITION",branding(12))
+        self.assertIn("HARVEST MOON EDITION",branding(11))
+        self.assertIn("VAMPIRE HALLOWEEN",branding(10))
 if __name__=="__main__":
     unittest.main()
