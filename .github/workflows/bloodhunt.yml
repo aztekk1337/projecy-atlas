@@ -1,0 +1,38 @@
+name: BLOODHUNT paper bot
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: bloodhunt-paper
+  cancel-in-progress: false
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: bloodhunt-state
+          path: ledger
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m unittest test_bloodhunt -v
+      - run: python run_bloodhunt.py
+      - name: Save simulated ledger
+        working-directory: ledger
+        run: |
+          git config user.name "BLOODHUNT paper bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add bloodhunt.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Update BLOODHUNT paper ledger"
+            git push origin HEAD:bloodhunt-state
+          fi
