@@ -3,7 +3,11 @@ import re
 from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
-import yfinance as yf
+import json
+from urllib.request import urlopen
+import plotly.graph_objects as go
+from market_data import quote, valid_symbol
+from paper_engine import fresh, execute, evaluate, scan, positive
 
 SYMBOLS = ("SPY", "QQQ", "AAPL", "NVDA", "BTC-USD", "ETH-USD")
 START = 50.0
@@ -56,133 +60,135 @@ def section(label, title):
     st.subheader(title)
 
 st.success("PAPER ONLY — no brokerage connection or live orders")
-st.caption("Multi-asset simulator • manual orders or daily trend signals")
-st.warning("Reference prices may be delayed. No fees, spread or slippage are modeled. This is not live execution.")
-for key, default in {"cash": START, "positions": {}, "history": [], "processed": set(), "notice": ""}.items():
-    if key not in st.session_state:
-        st.session_state[key] = default
-s = st.session_state
+st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
+if "atlas_account" not in st.session_state:
+    st.session_state.atlas_account = fresh()
+    # Migrate earlier session-only portfolio if present.
+    for key in ("cash", "positions", "history"):
+        if key in st.session_state:
+            st.session_state.atlas_account[key] = st.session_state[key]
+    old = st.session_state.get("processed", set())
+    for symbol, day in old:
+        current = st.session_state.atlas_account["processed"].get(symbol, "")
+        st.session_state.atlas_account["processed"][symbol] = max(current, day)
+if "atlas_notice" not in st.session_state:
+    st.session_state.atlas_notice = ""
+account = st.session_state.atlas_account
 
-@st.cache_data(ttl=300, show_spinner=False)
-def study(symbol):
+@st.cache_data(ttl=300, show_spinner=False, max_entries=64)
+def cached_quote(symbol):
+    return quote(symbol)
+
+@st.cache_data(ttl=60, show_spinner=False)
+def scheduled_account():
+    # This is a separate, public, demonstration-only ledger.
     try:
-        ticker = yf.Ticker(symbol)
-        data = ticker.history(period="2y", interval="1d", auto_adjust=False, timeout=10)
-        currency = ticker.history_metadata.get("currency")
-        instrument = ticker.history_metadata.get("instrumentType")
-        if currency != "USD" or instrument not in ("EQUITY", "ETF", "CRYPTOCURRENCY", "MUTUALFUND"):
-            return None, "Only USD-quoted stocks, ETFs, mutual funds and crypto are supported."
-        close = pd.to_numeric(data["Close"], errors="coerce").dropna().sort_index()
-        adjusted = pd.to_numeric(data.get("Adj Close", data["Close"]), errors="coerce").dropna().sort_index()
-        today = pd.Timestamp.now(tz="America/New_York").date()
-        close = close[close.index.date < today]
-        adjusted = adjusted[adjusted.index.date < today]
-        if close.empty or (today - close.index[-1].date()).days > 7:
-            return None, "No recent completed daily reference price."
-        price = float(close.iloc[-1])
-        if not math.isfinite(price) or price <= 0:
-            return None, "Invalid price."
-        fast = float(adjusted.tail(50).mean()) if len(adjusted) >= 50 else None
-        slow = float(adjusted.tail(200).mean()) if len(adjusted) >= 200 else None
-        return dict(price=price, fast=fast, slow=slow, date=str(close.index[-1].date()), chart=close.tail(90)), ""
+        url = "https://raw.githubusercontent.com/aztekk1337/projecy-atlas/atlas-paper-state/ledger.json"
+        with urlopen(url, timeout=5) as response:
+            return json.loads(response.read(2_000_000))
     except Exception:
-        return None, "Market data unavailable. Check the ticker or retry later."
+        return None
 
-section("01 / TELEMETRY", "Virtual portfolio")
-symbol = st.text_input("Search by market ticker", "SPY", help="Examples: AAPL, NVDA, TSLA, SPY, BTC-USD, ETH-USD").strip().upper()
-preset = st.selectbox("Quick market examples", ("Custom ticker",) + SYMBOLS)
-if preset != "Custom ticker":
-    symbol = preset
-valid = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9.\\-]{0,19}", symbol))
-quotes = {x: study(x) for x in set(s.positions) | ({symbol} if valid else set())}
-item, problem = quotes.get(symbol, (None, "Enter a valid market ticker."))
-metrics = st.columns(2)
-metrics[0].metric("Virtual cash", f"${s.cash:,.2f}")
-if all(quotes[x][0] is not None for x in s.positions):
-    equity = s.cash + sum(q * quotes[x][0]["price"] for x,q in s.positions.items())
-    metrics[1].metric("Estimated equity", f"${equity:,.2f}")
-else:
-    metrics[1].metric("Estimated equity", "Unavailable")
-st.caption("Virtual balances only. Session storage can reset; export a trade log before leaving.")
-
-section("02 / MARKET SCANNER", "Asset research")
-if item is None:
-    st.warning(problem)
-else:
-    st.metric(symbol, f"${item['price']:,.4g}")
-    st.caption(f"Completed daily reference bar: {item['date']} • USD")
-    st.line_chart(item["chart"], color="#ed4760")
-    if item["fast"] is not None and item["slow"] is not None:
-        st.write(f"SMA50: {item['fast']:.4g} | SMA200: {item['slow']:.4g}")
-        st.write("Trend: " + ("Bullish" if item["fast"] > item["slow"] else "Not bullish"))
+def chart(item, symbol, days, candles):
+    frame = item["chart"].tail(days)
+    fig = go.Figure()
+    if candles:
+        fig.add_trace(go.Candlestick(x=frame.index, open=frame.Open, high=frame.High, low=frame.Low, close=frame.Close, name="Adjusted OHLC", increasing_line_color="#42c6a5", decreasing_line_color="#f34b65"))
     else:
-        st.info("Not enough history for the 50/200-day strategy. Manual simulation is available.")
+        fig.add_trace(go.Scatter(x=frame.index, y=frame.Close, name="Adjusted close", mode="lines", line=dict(color="#ff657a", width=2)))
+    for col, color in (("SMA50", "#e4b35f"), ("SMA200", "#a782d1")):
+        fig.add_trace(go.Scatter(x=frame.index, y=frame[col], mode="lines", name=col, line=dict(color=color, width=1.5)))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#100910", plot_bgcolor="#100910", font=dict(color="#f3e7e9"), margin=dict(l=10,r=10,t=10,b=10), height=390, xaxis_rangeslider_visible=False, hovermode="x unified", legend=dict(orientation="h", y=1.02, x=0), yaxis=dict(side="right", gridcolor="#39202b", tickprefix="$"), xaxis=dict(gridcolor="#39202b"))
+    st.plotly_chart(fig, use_container_width=True, config={"displaylogo": False, "scrollZoom": True})
 
-section("03 / CRIMSON SIMULATION BAY", "Paper trading")
-st.write("$10 maximum per new entry • one open position • no leverage")
-mode = st.radio("Mode", ["Manual practice", "Daily trend bot"])
-if s.notice:
-    st.info(s.notice)
-
-def trade(side, amount=None):
-    price = item["price"]
-    if side == "BUY":
-        if s.positions or amount is None or not 0 < amount <= min(LIMIT, s.cash):
-            return "Entry blocked: position or cash limit."
-        shares = amount / price
-        s.cash -= amount
-        s.positions[symbol] = shares
+@st.fragment(run_every="60s")
+def terminal():
+    section("01 / TELEMETRY", "Virtual portfolio")
+    auto = st.toggle("Auto scan while this session is connected", value=False, key="atlas_auto")
+    watchlist_text = st.text_input("Auto watchlist (comma separated, up to 8 tickers)", ", ".join(SYMBOLS))
+    watchlist = list(dict.fromkeys(x.strip().upper() for x in watchlist_text.split(",") if x.strip()))
+    watchlist_valid = 0 < len(watchlist) <= 8 and all(valid_symbol(x) for x in watchlist)
+    if not watchlist_valid:
+        st.warning("Enter 1–8 valid tickers. Auto scan is paused.")
+    if auto and watchlist_valid:
+        symbols = list(dict.fromkeys([*account["positions"], *watchlist]))
+        with st.spinner("Scanning completed daily bars…"):
+            decisions = scan(account, {x: cached_quote(x)[0] for x in symbols}, watchlist)
+        st.caption("Automatic scan: every 60 seconds while connected, at most one evaluation per daily bar.")
+        with st.expander("Latest scan decisions"):
+            st.json(decisions)
     else:
-        if symbol not in s.positions:
-            return "No position to sell."
-        shares = s.positions.pop(symbol)
-        amount = shares * price
-        s.cash += amount
-    s.history.append(dict(time=datetime.now(timezone.utc).isoformat(), bar=item["date"], symbol=symbol, side=side, shares=shares, price=price, amount=amount, mode=mode))
-    return f"Simulated {side}: {shares:.8g} {symbol} for ${amount:.2f}"
-
-if mode == "Manual practice":
-    amount = st.number_input("Virtual buy amount ($)", min_value=0.01, max_value=LIMIT, value=LIMIT, step=0.50)
-    buy, sell = st.columns(2)
-    if buy.button("Paper BUY", disabled=item is None or bool(s.positions) or amount > s.cash):
-        s.notice = trade("BUY", amount)
-        st.rerun()
-    if sell.button("Paper SELL all", disabled=item is None or symbol not in s.positions):
-        s.notice = trade("SELL")
-        st.rerun()
-else:
-    ready = item is not None and item["fast"] is not None and item["slow"] is not None
-    if st.button("Evaluate daily bot signal", disabled=not ready):
-        key = (symbol, item["date"])
-        if key in s.processed:
-            s.notice = "Already evaluated this bar."
+        st.caption("Session auto trading paused.")
+    symbol = st.text_input("Market ticker", "SPY").strip().upper()
+    item, problem = cached_quote(symbol) if valid_symbol(symbol) else (None, "Enter a valid ticker.")
+    a,b = st.columns(2)
+    a.metric("Virtual cash", f"${account['cash']:,.2f}")
+    marks = {x: cached_quote(x)[0] for x in account["positions"]}
+    if all(marks.values()):
+        equity = account["cash"] + sum(q * marks[x]["price"] for x,q in account["positions"].items())
+        b.metric("Estimated equity", f"${equity:,.2f}", f"${equity-START:+.2f}")
+    else:
+        b.metric("Estimated equity", "Unavailable")
+    section("02 / MARKET SCANNER", "Asset research")
+    if item:
+        st.metric(symbol, f"${item['price']:,.6g}")
+        st.caption("Adjusted daily close • "+item["date"]+" • USD")
+        span = st.radio("Daily chart range", ["1M","3M","6M","1Y"], index=1, horizontal=True)
+        candles = st.radio("Chart style", ["Candles","Line"], horizontal=True) == "Candles"
+        chart(item, symbol, {"1M":30,"3M":90,"6M":180,"1Y":365}[span], candles)
+        if positive(item["fast"]) and positive(item["slow"]):
+            st.write(f"SMA 50: {item['fast']:.4g} | SMA 200: {item['slow']:.4g}")
+            st.write("Trend: "+("Bullish" if item["fast"] > item["slow"] else "Not bullish"))
         else:
-            s.processed.add(key)
-            bullish = item["fast"] > item["slow"]
-            if symbol in s.positions and not bullish:
-                s.notice = trade("SELL")
-            elif bullish and not s.positions and s.cash > 0:
-                s.notice = trade("BUY", min(LIMIT, s.cash))
-            else:
-                s.notice = "No trade under current rules."
+            st.info("Insufficient history for trend signal; manual practice only.")
+    else:
+        st.warning(problem)
+    section("03 / CRIMSON SIMULATION BAY", "Paper trading")
+    st.caption("$10 maximum entry • one position • no leverage")
+    if st.session_state.atlas_notice:
+        st.info(st.session_state.atlas_notice)
+    amount = st.number_input("Virtual buy amount ($)", min_value=.01, max_value=LIMIT, value=LIMIT, step=.5)
+    a,b,c = st.columns(3)
+    if a.button("Paper BUY", disabled=auto or item is None or bool(account["positions"]) or amount>account["cash"]):
+        st.session_state.atlas_notice = execute(account,symbol,item,"BUY",amount)
+        st.rerun(scope="fragment")
+    if b.button("Paper SELL", disabled=auto or item is None or symbol not in account["positions"]):
+        st.session_state.atlas_notice = execute(account,symbol,item,"SELL")
+        st.rerun(scope="fragment")
+    if c.button("Evaluate signal", disabled=auto or item is None):
+        st.session_state.atlas_notice = evaluate(account,symbol,item)
+        st.rerun(scope="fragment")
+    section("04 / ASSET MANIFEST","Positions")
+    if account["positions"]:
+        st.dataframe(pd.DataFrame([{"Ticker":x,"Shares":q,"Reference price":marks[x]["price"] if marks[x] else None} for x,q in account["positions"].items()]), hide_index=True)
+    else:
+        st.write("No paper positions.")
+    section("05 / NIGHT LOG","Trading activity")
+    if account["history"]:
+        history=pd.DataFrame(account["history"])
+        st.dataframe(history, hide_index=True)
+        st.download_button("Export trade log (CSV)", history.to_csv(index=False), "atlas_paper_trades.csv","text/csv")
+    else:
+        st.write("No simulated trades yet.")
+    st.download_button("Download session account backup", json.dumps(account,indent=2), "atlas_session.json","application/json")
+    st.caption("Session account may reset when you disconnect; the separate scheduled demo ledger below is persistent.")
+    if st.checkbox("Confirm reset", disabled=auto) and st.button("Reset to $50", disabled=auto):
+        st.session_state.atlas_account = fresh()
+        st.session_state.atlas_notice = ""
         st.rerun()
 
-section("04 / ASSET MANIFEST", "Positions")
-if s.positions:
-    st.dataframe(pd.DataFrame([{"Ticker":x,"Shares":q,"Reference price":quotes[x][0]["price"] if quotes[x][0] else None} for x,q in s.positions.items()]), hide_index=True)
+terminal()
+section("06 / AUTONOMOUS NIGHT WATCH", "Scheduled paper account")
+st.caption("Separate public demo account. GitHub Actions can scan a fixed watchlist when Streamlit is closed. Its simulated ledger is public; no private session trades or credentials are written.")
+remote = scheduled_account()
+if remote:
+    st.metric("Scheduled virtual cash", f"${remote['cash']:,.2f}")
+    st.write("Last completed scan:", remote.get("last_scan","Not run"))
+    st.write("Open positions:", remote.get("positions",{}))
+    st.write("Last decisions:", remote.get("decisions",{}))
+    if remote.get("history"):
+        st.dataframe(pd.DataFrame(remote["history"]), hide_index=True)
 else:
-    st.write("No paper positions.")
-section("05 / NIGHT LOG", "Trading activity")
-if s.history:
-    history = pd.DataFrame(s.history)
-    st.dataframe(history, hide_index=True)
-    st.download_button("Export trade log (CSV)", history.to_csv(index=False), "atlas_paper_trades.csv", "text/csv")
-else:
-    st.write("No simulated trades yet.")
-if st.checkbox("Confirm reset of virtual account"):
-    if st.button("Reset to $50"):
-        for key in ["cash", "positions", "history", "processed", "notice"]:
-            del s[key]
-        st.rerun()
+    st.info("Scheduled ledger unavailable or not initialized.")
+st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
 st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
-st.caption("Manual evaluation while app is open. Not an unattended bot. Reference-close accounting, not realistic fills. Corporate actions are not modeled.")
