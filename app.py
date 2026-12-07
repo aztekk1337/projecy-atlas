@@ -1,10 +1,11 @@
 import math
+import re
 from datetime import datetime, timezone
 import pandas as pd
 import streamlit as st
 import yfinance as yf
 
-SYMBOLS = ("SPY", "QQQ")
+SYMBOLS = ("SPY", "QQQ", "AAPL", "NVDA", "BTC-USD", "ETH-USD")
 START = 50.0
 LIMIT = 10.0
 
@@ -55,92 +56,127 @@ def section(label, title):
     st.subheader(title)
 
 st.success("PAPER ONLY — no brokerage connection or live orders")
-st.caption("Daily 50/200-day trend • simulated fractional shares")
-st.warning("Prices may be delayed. Simulation ignores fees and slippage; results are not predictions.")
+st.caption("Multi-asset simulator • manual orders or daily trend signals")
+st.warning("Reference prices may be delayed. No fees, spread or slippage are modeled. This is not live execution.")
 for key, default in {"cash": START, "positions": {}, "history": [], "processed": set(), "notice": ""}.items():
     if key not in st.session_state:
         st.session_state[key] = default
 s = st.session_state
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=300, show_spinner=False)
 def study(symbol):
     try:
-        data = yf.Ticker(symbol).history(period="2y", interval="1d", auto_adjust=True)
+        ticker = yf.Ticker(symbol)
+        data = ticker.history(period="2y", interval="1d", auto_adjust=False, timeout=10)
+        currency = ticker.history_metadata.get("currency")
+        instrument = ticker.history_metadata.get("instrumentType")
+        if currency != "USD" or instrument not in ("EQUITY", "ETF", "CRYPTOCURRENCY", "MUTUALFUND"):
+            return None, "Only USD-quoted stocks, ETFs, mutual funds and crypto are supported."
         close = pd.to_numeric(data["Close"], errors="coerce").dropna().sort_index()
-        # Exclude today's possibly incomplete US market bar.
+        adjusted = pd.to_numeric(data.get("Adj Close", data["Close"]), errors="coerce").dropna().sort_index()
         today = pd.Timestamp.now(tz="America/New_York").date()
         close = close[close.index.date < today]
-        if len(close) < 200:
-            return None
-        age = (today - close.index[-1].date()).days
-        if age > 7:
-            return None
-        price, fast, slow = float(close.iloc[-1]), float(close.tail(50).mean()), float(close.tail(200).mean())
-        if not all(math.isfinite(v) and v > 0 for v in (price, fast, slow)):
-            return None
-        return dict(price=price, fast=fast, slow=slow, date=str(close.index[-1].date()))
+        adjusted = adjusted[adjusted.index.date < today]
+        if close.empty or (today - close.index[-1].date()).days > 7:
+            return None, "No recent completed daily reference price."
+        price = float(close.iloc[-1])
+        if not math.isfinite(price) or price <= 0:
+            return None, "Invalid price."
+        fast = float(adjusted.tail(50).mean()) if len(adjusted) >= 50 else None
+        slow = float(adjusted.tail(200).mean()) if len(adjusted) >= 200 else None
+        return dict(price=price, fast=fast, slow=slow, date=str(close.index[-1].date()), chart=close.tail(90)), ""
     except Exception:
-        return None
+        return None, "Market data unavailable. Check the ticker or retry later."
 
-data = {symbol: study(symbol) for symbol in SYMBOLS}
-missing = any(data[symbol] is None for symbol in SYMBOLS)
 section("01 / TELEMETRY", "Virtual portfolio")
+symbol = st.text_input("Search by market ticker", "SPY", help="Examples: AAPL, NVDA, TSLA, SPY, BTC-USD, ETH-USD").strip().upper()
+preset = st.selectbox("Quick market examples", ("Custom ticker",) + SYMBOLS)
+if preset != "Custom ticker":
+    symbol = preset
+valid = bool(re.fullmatch(r"[A-Z0-9][A-Z0-9.\\-]{0,19}", symbol))
+quotes = {x: study(x) for x in set(s.positions) | ({symbol} if valid else set())}
+item, problem = quotes.get(symbol, (None, "Enter a valid market ticker."))
 metrics = st.columns(2)
-metrics[0].metric("Virtual cash", f"${s.cash:.2f}")
-if all(data[symbol] is not None for symbol in s.positions):
-    equity = s.cash + sum(q * data[symbol]["price"] for symbol, q in s.positions.items())
-    metrics[1].metric("Estimated equity", f"${equity:.2f}", f"${equity-START:.2f} vs starting cash")
+metrics[0].metric("Virtual cash", f"${s.cash:,.2f}")
+if all(quotes[x][0] is not None for x in s.positions):
+    equity = s.cash + sum(q * quotes[x][0]["price"] for x,q in s.positions.items())
+    metrics[1].metric("Estimated equity", f"${equity:,.2f}")
 else:
-    st.warning("Equity unavailable: missing position price.")
-st.caption("Session only: reconnecting or restarting may erase your portfolio.")
-section("02 / MARKET SCANNER", "Daily watchlist")
-for symbol, item in data.items():
-    st.write(f"**{symbol}**")
-    if item is None:
-        st.warning("Missing, stale or insufficient price history.")
-        continue
-    st.write(f"Bar: {item['date']} | Adjusted close: ${item['price']:.2f}")
-    st.write(f"SMA50: {item['fast']:.2f} | SMA200: {item['slow']:.2f}")
-    st.write("Bullish" if item["fast"] > item["slow"] else "Not bullish")
+    metrics[1].metric("Estimated equity", "Unavailable")
+st.caption("Virtual balances only. Session storage can reset; export a trade log before leaving.")
+
+section("02 / MARKET SCANNER", "Asset research")
+if item is None:
+    st.warning(problem)
+else:
+    st.metric(symbol, f"${item['price']:,.4g}")
+    st.caption(f"Completed daily reference bar: {item['date']} • USD")
+    st.line_chart(item["chart"], color="#ed4760")
+    if item["fast"] is not None and item["slow"] is not None:
+        st.write(f"SMA50: {item['fast']:.4g} | SMA200: {item['slow']:.4g}")
+        st.write("Trend: " + ("Bullish" if item["fast"] > item["slow"] else "Not bullish"))
+    else:
+        st.info("Not enough history for the 50/200-day strategy. Manual simulation is available.")
 
 section("03 / CRIMSON SIMULATION BAY", "Paper trading")
-st.write("$10 maximum entry • one open position • no leverage")
-symbol = st.selectbox("Symbol to evaluate", SYMBOLS)
+st.write("$10 maximum per new entry • one open position • no leverage")
+mode = st.radio("Mode", ["Manual practice", "Daily trend bot"])
 if s.notice:
     st.info(s.notice)
-if st.button("Evaluate daily signal", disabled=missing):
-    item = data[symbol]
-    key = (symbol, item["date"])
-    if key in s.processed:
-        s.notice = "Already evaluated this daily bar."
+
+def trade(side, amount=None):
+    price = item["price"]
+    if side == "BUY":
+        if s.positions or amount is None or not 0 < amount <= min(LIMIT, s.cash):
+            return "Entry blocked: position or cash limit."
+        shares = amount / price
+        s.cash -= amount
+        s.positions[symbol] = shares
     else:
-        s.processed.add(key)
-        bullish = item["fast"] > item["slow"]
-        price = item["price"]
-        side = None
-        if symbol in s.positions and not bullish:
-            shares = s.positions.pop(symbol)
-            amount = shares * price
-            s.cash += amount
-            side = "SELL"
-        elif bullish and not s.positions and s.cash > 0:
-            amount = min(LIMIT, s.cash)
-            shares = amount / price
-            s.cash -= amount
-            s.positions[symbol] = shares
-            side = "BUY"
-        if side:
-            s.history.append(dict(time=datetime.now(timezone.utc).isoformat(), bar=item["date"], symbol=symbol, side=side, shares=shares, price=price, amount=amount))
-            s.notice = f"Simulated {side}: {shares:.6f} {symbol}"
+        if symbol not in s.positions:
+            return "No position to sell."
+        shares = s.positions.pop(symbol)
+        amount = shares * price
+        s.cash += amount
+    s.history.append(dict(time=datetime.now(timezone.utc).isoformat(), bar=item["date"], symbol=symbol, side=side, shares=shares, price=price, amount=amount, mode=mode))
+    return f"Simulated {side}: {shares:.8g} {symbol} for ${amount:.2f}"
+
+if mode == "Manual practice":
+    amount = st.number_input("Virtual buy amount ($)", min_value=0.01, max_value=LIMIT, value=LIMIT, step=0.50)
+    buy, sell = st.columns(2)
+    if buy.button("Paper BUY", disabled=item is None or bool(s.positions) or amount > s.cash):
+        s.notice = trade("BUY", amount)
+        st.rerun()
+    if sell.button("Paper SELL all", disabled=item is None or symbol not in s.positions):
+        s.notice = trade("SELL")
+        st.rerun()
+else:
+    ready = item is not None and item["fast"] is not None and item["slow"] is not None
+    if st.button("Evaluate daily bot signal", disabled=not ready):
+        key = (symbol, item["date"])
+        if key in s.processed:
+            s.notice = "Already evaluated this bar."
         else:
-            s.notice = "No simulated trade under the current rules."
-    st.rerun()
+            s.processed.add(key)
+            bullish = item["fast"] > item["slow"]
+            if symbol in s.positions and not bullish:
+                s.notice = trade("SELL")
+            elif bullish and not s.positions and s.cash > 0:
+                s.notice = trade("BUY", min(LIMIT, s.cash))
+            else:
+                s.notice = "No trade under current rules."
+        st.rerun()
 
 section("04 / ASSET MANIFEST", "Positions")
-st.write(s.positions or "No paper positions.")
+if s.positions:
+    st.dataframe(pd.DataFrame([{"Ticker":x,"Shares":q,"Reference price":quotes[x][0]["price"] if quotes[x][0] else None} for x,q in s.positions.items()]), hide_index=True)
+else:
+    st.write("No paper positions.")
 section("05 / NIGHT LOG", "Trading activity")
 if s.history:
-    st.dataframe(pd.DataFrame(s.history), hide_index=True)
+    history = pd.DataFrame(s.history)
+    st.dataframe(history, hide_index=True)
+    st.download_button("Export trade log (CSV)", history.to_csv(index=False), "atlas_paper_trades.csv", "text/csv")
 else:
     st.write("No simulated trades yet.")
 if st.checkbox("Confirm reset of virtual account"):
@@ -149,4 +185,4 @@ if st.checkbox("Confirm reset of virtual account"):
             del s[key]
         st.rerun()
 st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
-st.caption("Manual simulation at an already observed reference close — not a realistic execution model or backtest.")
+st.caption("Manual evaluation while app is open. Not an unattended bot. Reference-close accounting, not realistic fills. Corporate actions are not modeled.")
