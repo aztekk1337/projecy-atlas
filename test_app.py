@@ -1,0 +1,25 @@
+"""Offline integration smoke test with a deterministic market data fixture."""
+import unittest
+from unittest.mock import patch
+import pandas as pd
+from streamlit.testing.v1 import AppTest
+
+def sample_quote(symbol):
+    index = pd.date_range("2025-01-01", periods=250, freq="D")
+    close = pd.Series(range(100,350), index=index, dtype=float)
+    frame = pd.DataFrame({"Open":close-.5,"High":close+1,"Low":close-1,"Close":close})
+    frame["SMA50"]=frame.Close.rolling(50).mean()
+    frame["SMA200"]=frame.Close.rolling(200).mean()
+    return dict(price=float(close.iloc[-1]),fast=float(frame.SMA50.iloc[-1]),slow=float(frame.SMA200.iloc[-1]),date=str(index[-1].date()),chart=frame),""
+
+class AppSmokeTest(unittest.TestCase):
+    def test_dashboard_renders_without_network(self):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+            app = AppTest.from_file("app.py", default_timeout=30).run()
+            self.assertFalse(list(app.exception), [e.message for e in app.exception])
+            self.assertIn("$50.00",[m.value for m in app.metric])
+            self.assertTrue(any(b.label=="Paper BUY" for b in app.button))
+            self.assertTrue(any(b.label=="Paper SELL" for b in app.button))
+
+if __name__=="__main__":
+    unittest.main()
