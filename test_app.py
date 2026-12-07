@@ -21,6 +21,20 @@ class AppSmokeTest(unittest.TestCase):
             self.assertTrue(any(b.label=="Paper BUY" for b in app.button))
             self.assertTrue(any(b.label=="Paper SELL" for b in app.button))
 
+    def test_stock_auto_scan_records_real_activity(self):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app.toggle(key="atlas_auto").set_value(True).run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertEqual(len(app.session_state["atlas_scan_events"]),1)
+            self.assertEqual(app.session_state["atlas_scan_events"][0]["orders"],1)
+            self.assertEqual(len(app.session_state["atlas_account"]["history"]),1)
+            app.run()
+            self.assertEqual(len(app.session_state["atlas_scan_events"]),1)
+            self.assertEqual(len(app.session_state["atlas_account"]["history"]),1)
+            app.toggle(key="atlas_auto").set_value(False).run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+
     def test_bloodhunt_panel_renders(self):
         from bloodhunt_engine import fresh
         from test_bloodhunt import p

@@ -30,20 +30,22 @@ def resolve_month(value,fallback=None):
 def overlay(month):
     name,glyphs,colors=THEMES[resolve_month(month)]
     particles=[]
+    winter = resolve_month(month) in (1, 12)
     for i in range(22):
         left=(i*47+9)%100
         duration=11+(i*7)%15
         delay=-((i*13)%29)
-        size=12+(i*5)%14
+        size=(22+(i*5)%16) if winter else (12+(i*5)%14)
         drift=(-1 if i%2 else 1)*(18+(i*11)%55)
         glyph=escape(glyphs[i%len(glyphs)])
         color=colors[i%len(colors)]
         particles.append(f'<span style="--x:{left}%;--duration:{duration}s;--delay:{delay}s;--size:{size}px;--drift:{drift}px;--tone:{color}">{glyph}</span>')
     return """<style>
     .atlas-season-layer{position:fixed;inset:0;z-index:40;pointer-events:none;overflow:hidden;user-select:none}
-    .atlas-season-layer span{position:absolute;left:var(--x);top:-36px;color:var(--tone);font-size:var(--size);line-height:1;opacity:.43;text-shadow:0 0 8px currentColor;animation:atlas-season-fall var(--duration) linear var(--delay) infinite;will-change:transform}
+    .atlas-season-layer span{position:absolute;left:var(--x);top:-36px;color:var(--tone);font-size:var(--size);line-height:1;opacity:.78;text-shadow:0 0 8px currentColor;animation:atlas-season-fall var(--duration) linear var(--delay) infinite;will-change:transform}
     @keyframes atlas-season-fall{0%{transform:translate3d(0,-36px,0) rotate(0deg)}50%{transform:translate3d(var(--drift),53vh,0) rotate(120deg)}100%{transform:translate3d(0,calc(100vh + 70px),0) rotate(260deg)}}
-    @media(max-width:600px){.atlas-season-layer span:nth-child(n+13){display:none}}
+    @media(max-width:600px){.atlas-season-layer span:nth-child(n+17){display:none}}
+    [data-testid="stElementContainer"]:has(iframe[title*="atlas_local_month"]){height:0!important;min-height:0!important;margin-top:-.65rem!important;overflow:hidden}
     @media(prefers-reduced-motion:reduce){.atlas-season-layer{display:none}}
     </style>"""+'<div class="atlas-season-layer" aria-hidden="true">'+''.join(particles)+'</div>'
 
@@ -80,7 +82,7 @@ def branding(month):
     .atlas-sigil::after {{content:"{glyph} {title}";font-size:.75rem;letter-spacing:.12em;}}
     .atlas-sigil {{font-size:0;flex-wrap:wrap;}}
     .atlas-sigil svg {{flex-shrink:0;}}
-    .aztekk-watermark::after {{content:"{glyph}";font-size:15px;letter-spacing:0;}}
+    .aztekk-watermark::after {{content:"{glyph}";font-size:clamp(10px,2.5vw,15px);letter-spacing:0;}}
     </style>"""
     return css
 
