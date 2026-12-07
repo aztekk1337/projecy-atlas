@@ -33,7 +33,7 @@ def overlay(month):
     for i in range(22):
         left=(i*47+9)%100
         duration=11+(i*7)%15
-        delay=-(i*13)%29
+        delay=-((i*13)%29)
         size=12+(i*5)%14
         drift=(-1 if i%2 else 1)*(18+(i*11)%55)
         glyph=escape(glyphs[i%len(glyphs)])
