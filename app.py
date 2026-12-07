@@ -8,8 +8,41 @@ SYMBOLS = ("SPY", "QQQ")
 START = 50.0
 LIMIT = 10.0
 
-st.set_page_config(page_title="Project Atlas AI", page_icon="📈")
-st.title("📈 PROJECT ATLAS AI")
+st.set_page_config(page_title="Project Atlas | AZTEKK", page_icon="🪐", layout="wide")
+st.markdown("""<style>
+.stApp {background: radial-gradient(ellipse at 85% 12%, #242350 0%, transparent 38%), radial-gradient(ellipse at 5% 65%, #073244 0%, transparent 42%), #060b18; color:#e4ebff;}
+.stApp::before {content:""; position:fixed; inset:0; pointer-events:none; opacity:.45; background-image:radial-gradient(1px 1px at 30px 40px,#9adfff 95%,transparent),radial-gradient(1px 1px at 110px 150px,#c4b5fd 95%,transparent),radial-gradient(1px 1px at 180px 70px,#ffffff 95%,transparent);background-size:220px 190px;}
+.block-container {max-width:1080px;padding-top:2rem;padding-bottom:3rem;position:relative;}
+[data-testid="stHeader"] {background:transparent;}
+.atlas-hero {position:relative;overflow:hidden;border:1px solid #344b75;border-radius:22px;padding:32px 25px;background:linear-gradient(125deg,#101d36 0%,#12132c 65%,#241b45 100%);margin-bottom:18px;}
+.atlas-orbit {position:absolute;width:190px;height:190px;right:-25px;top:-45px;border:1px solid #6c9df177;border-radius:50%;box-shadow:0 0 0 22px #4b7eb713,0 0 0 42px #4b7eb70d;pointer-events:none;}
+.atlas-orbit::after {content:"";position:absolute;inset:39px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#b9eaff,#2576aa 35%,#24204c 70%);box-shadow:0 0 30px #80d7ff66;}
+.atlas-kicker {color:#8fe9ff;letter-spacing:.22em;font-size:.72rem;font-weight:700;}
+.atlas-name {position:relative;font-size:clamp(2rem,6vw,3.8rem);font-weight:800;letter-spacing:-.055em;line-height:1.05;margin:14px 0;color:#f2f6ff;}
+.atlas-tag {position:relative;color:#b7c7e9;font-size:.9rem;}
+.atlas-pilot {display:inline-block;margin-top:20px;padding:7px 12px;border:1px solid #5d72a5;border-radius:6px;color:#c5f3ff;font-size:.75rem;letter-spacing:.12em;}
+.atlas-section {color:#b3eaff;letter-spacing:.15em;font-size:.73rem;font-weight:700;margin:24px 0 9px;padding-top:12px;border-top:1px solid #344b75;}
+[data-testid="stMetric"] {background:linear-gradient(140deg,#152338,#10182d);border:1px solid #304969;border-radius:14px;padding:16px;}
+[data-testid="stMetricValue"] {color:#a6f3ff;}
+[data-testid="stVerticalBlockBorderWrapper"] {border-color:#344b75;}
+.stButton button {border-radius:10px;border:1px solid #58cbe4;background:#15374c;color:#c5f5ff;font-weight:700;}
+.stButton button:hover {background:#23526a;color:white;border-color:#b1f3ff;}
+.stButton button:disabled {opacity:.48;}
+@media(max-width:600px){.atlas-hero{padding:24px 18px}.atlas-orbit{opacity:.45;right:-70px}.block-container{padding-top:1rem}}
+</style>""", unsafe_allow_html=True)
+st.markdown("""
+<div class="atlas-hero">
+<div class="atlas-orbit"></div>
+<div class="atlas-kicker">✦ ATLAS SYSTEMS / MISSION CONTROL</div>
+<div class="atlas-name">PROJECT ATLAS</div>
+<div class="atlas-tag">Orbital Market Intelligence · AI Research Terminal</div>
+<div class="atlas-pilot">COMMANDER / AZTEKK</div>
+</div>
+""", unsafe_allow_html=True)
+def section(label, title):
+    st.markdown(f'<div class="atlas-section">{label}</div>', unsafe_allow_html=True)
+    st.subheader(title)
+
 st.success("PAPER ONLY — no brokerage connection or live orders")
 st.caption("Daily 50/200-day trend • simulated fractional shares")
 st.warning("Prices may be delayed. Simulation ignores fees and slippage; results are not predictions.")
@@ -40,15 +73,16 @@ def study(symbol):
 
 data = {symbol: study(symbol) for symbol in SYMBOLS}
 missing = any(data[symbol] is None for symbol in SYMBOLS)
-st.subheader("Virtual portfolio")
-st.metric("Virtual cash", f"${s.cash:.2f}")
+section("01 / TELEMETRY", "Virtual portfolio")
+metrics = st.columns(2)
+metrics[0].metric("Virtual cash", f"${s.cash:.2f}")
 if all(data[symbol] is not None for symbol in s.positions):
     equity = s.cash + sum(q * data[symbol]["price"] for symbol, q in s.positions.items())
-    st.metric("Estimated equity", f"${equity:.2f}", f"${equity-START:.2f} vs starting cash")
+    metrics[1].metric("Estimated equity", f"${equity:.2f}", f"${equity-START:.2f} vs starting cash")
 else:
     st.warning("Equity unavailable: missing position price.")
 st.caption("Session only: reconnecting or restarting may erase your portfolio.")
-st.subheader("Daily watchlist")
+section("02 / MARKET SCANNER", "Daily watchlist")
 for symbol, item in data.items():
     st.write(f"**{symbol}**")
     if item is None:
@@ -58,7 +92,7 @@ for symbol, item in data.items():
     st.write(f"SMA50: {item['fast']:.2f} | SMA200: {item['slow']:.2f}")
     st.write("Bullish" if item["fast"] > item["slow"] else "Not bullish")
 
-st.subheader("Paper trading")
+section("03 / SIMULATION BAY", "Paper trading")
 st.write("$10 maximum entry • one open position • no leverage")
 symbol = st.selectbox("Symbol to evaluate", SYMBOLS)
 if s.notice:
@@ -91,9 +125,9 @@ if st.button("Evaluate daily signal", disabled=missing):
             s.notice = "No simulated trade under the current rules."
     st.rerun()
 
-st.subheader("Positions")
+section("04 / ASSET MANIFEST", "Positions")
 st.write(s.positions or "No paper positions.")
-st.subheader("Trading activity")
+section("05 / FLIGHT LOG", "Trading activity")
 if s.history:
     st.dataframe(pd.DataFrame(s.history), hide_index=True)
 else:
@@ -103,4 +137,5 @@ if st.checkbox("Confirm reset of virtual account"):
         for key in ["cash", "positions", "history", "processed", "notice"]:
             del s[key]
         st.rerun()
+st.caption("AZTEKK // ATLAS SYSTEMS · PAPER ONLY")
 st.caption("Manual simulation at an already observed reference close — not a realistic execution model or backtest.")
