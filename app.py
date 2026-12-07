@@ -59,13 +59,39 @@ st.markdown("""
 from atlas_seasons import seasonal_controls
 seasonal_controls()
 
+st.markdown("""<style>
+.st-key-atlas_module [role="radiogroup"]{display:flex;flex-wrap:nowrap;gap:6px}
+.st-key-atlas_module [role="radiogroup"] label{flex:1;min-width:0;justify-content:center;background:#170a12;border:1px solid #612335;border-radius:5px;padding:8px 5px}
+.st-key-atlas_module [role="radiogroup"] label:has(input:checked){background:linear-gradient(135deg,#521224,#260b19);border-color:#f36b82;box-shadow:0 0 15px #ed31562a}
+@media(max-width:600px){.st-key-atlas_module [role="radiogroup"] label{padding:7px 2px;gap:3px}.st-key-atlas_module [role="radiogroup"] label p{font-size:12px}}
+</style>""", unsafe_allow_html=True)
+module = st.radio("Command center", ["ATLAS", "BLOODHUNT", "ORACLE"],
+                  horizontal=True, key="atlas_module", label_visibility="collapsed")
+st.caption("Session scanners run only in their own module. Switching modules pauses the previous session scanner; independent GitHub schedules are unaffected.")
+# Keep research preferences across module switches, but never silently re-arm orders.
+if module != "ATLAS":
+    for key in ("atlas_watchlist", "atlas_ticker", "atlas_chart_range", "atlas_chart_style"):
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
+    st.session_state["atlas_auto"] = False
+    st.session_state.pop("atlas_attempt", None)
+    st.session_state.pop("atlas_replay_source", None)
+if module != "BLOODHUNT":
+    st.session_state["bloodhunt_auto"] = False
+    st.session_state.pop("bloodhunt_attempt", None)
+if module != "ORACLE":
+    for key in ("oracle_asset", "oracle_horizon", "oracle_demo"):
+        if key in st.session_state:
+            st.session_state[key] = st.session_state[key]
+
 def section(label, title):
     st.markdown(f'<div class="atlas-section">{label}</div>', unsafe_allow_html=True)
     st.subheader(title)
 
 st.success("PAPER ONLY — no brokerage connection or live orders")
-with st.expander("Simulation limitations"):
-    st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
+if module == "ATLAS":
+    with st.expander("Simulation limitations"):
+        st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
 if "atlas_account" not in st.session_state:
     st.session_state.atlas_account = fresh()
     # Migrate earlier session-only portfolio if present.
@@ -116,7 +142,7 @@ def scan_status(label, active=False):
 def terminal():
     section("01 / TELEMETRY", "Virtual portfolio")
     auto = st.toggle("Auto scan while this session is connected", value=False, key="atlas_auto")
-    watchlist_text = st.text_input("Auto watchlist (comma separated, up to 8 tickers)", ", ".join(SYMBOLS))
+    watchlist_text = st.text_input("Auto watchlist (comma separated, up to 8 tickers)", ", ".join(SYMBOLS), key="atlas_watchlist")
     watchlist = list(dict.fromkeys(x.strip().upper() for x in watchlist_text.split(",") if x.strip()))
     watchlist_valid = 0 < len(watchlist) <= 8 and all(valid_symbol(x) for x in watchlist)
     if not watchlist_valid:
@@ -171,7 +197,7 @@ def terminal():
             st.dataframe(pd.DataFrame([{k:v for k,v in e.items() if k!="decisions"} for e in events]), hide_index=True)
     else:
         st.caption("No session scan recorded yet. Arm auto scan to begin.")
-    symbol = st.text_input("Market ticker", "SPY").strip().upper()
+    symbol = st.text_input("Market ticker", "SPY", key="atlas_ticker").strip().upper()
     item, problem = cached_quote(symbol) if valid_symbol(symbol) else (None, "Enter a valid ticker.")
     a,b = st.columns(2)
     a.metric("Virtual cash", f"${account['cash']:,.2f}")
@@ -185,8 +211,8 @@ def terminal():
     if item:
         st.metric(symbol, f"${item['price']:,.6g}")
         st.caption("Adjusted daily close • "+item["date"]+" • USD")
-        span = st.radio("Daily chart range", ["1M","3M","6M","1Y"], index=1, horizontal=True)
-        candles = st.radio("Chart style", ["Candles","Line"], horizontal=True) == "Candles"
+        span = st.radio("Daily chart range", ["1M","3M","6M","1Y"], index=1, horizontal=True, key="atlas_chart_range")
+        candles = st.radio("Chart style", ["Candles","Line"], horizontal=True, key="atlas_chart_style") == "Candles"
         chart(item, symbol, {"1M":30,"3M":90,"6M":180,"1Y":365}[span], candles)
         if positive(item["fast"]) and positive(item["slow"]):
             st.write(f"SMA 50: {item['fast']:.4g} | SMA 200: {item['slow']:.4g}")
@@ -231,13 +257,6 @@ def terminal():
             st.session_state.pop(key, None)
         st.rerun()
 
-if st.checkbox("Open fast paper replay", key="atlas_replay_open"):
-    from atlas_replay import replay_panel
-    replay_panel()
-else:
-    st.session_state.pop("atlas_replay_source", None)
-
-terminal()
 @st.fragment(run_every="30s")
 def scheduled_panel():
     section("06 / AUTONOMOUS NIGHT WATCH", "Scheduled paper account")
@@ -266,12 +285,18 @@ def scheduled_panel():
     st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
     st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
 
-scheduled_panel()
-
-section("07 / BLOODHUNT", "On-chain intelligence")
-from bloodhunt_ui import scanner
-# Load scanner by explicit user choice; the stock dashboard stays fast.
-if st.checkbox("Open BLOODHUNT terminal",key="bloodhunt_open"):
+if module == "ATLAS":
+    if st.checkbox("Open fast paper replay", key="atlas_replay_open"):
+        from atlas_replay import replay_panel
+        replay_panel()
+    else:
+        st.session_state.pop("atlas_replay_source", None)
+    terminal()
+    scheduled_panel()
+elif module == "BLOODHUNT":
+    section("02 / BLOODHUNT", "On-chain intelligence")
+    from bloodhunt_ui import scanner
     scanner()
 else:
-    st.caption("Open the terminal to discover new and trending DEX pools and control session paper scanning.")
+    from oracle_ui import oracle_panel
+    oracle_panel()

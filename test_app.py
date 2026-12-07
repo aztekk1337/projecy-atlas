@@ -35,6 +35,31 @@ class AppSmokeTest(unittest.TestCase):
             app.toggle(key="atlas_auto").set_value(False).run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
 
+    def test_oracle_preview_isolated_and_navigation_keeps_account(self):
+        with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")):
+            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app.text_input(key="atlas_watchlist").set_value("SPY, BTC-USD").run()
+            app.toggle(key="atlas_auto").set_value(True).run()
+            self.assertEqual(len(app.session_state["atlas_account"]["history"]),1)
+            app.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertFalse(app.session_state["atlas_auto"])
+            self.assertFalse(any(b.label=="Paper BUY" for b in app.button))
+            self.assertTrue(all(b.disabled for b in app.button if b.label in ("Paper YES","Paper NO")))
+            self.assertTrue(any(m.label=="Example virtual bankroll" and m.value=="$50.00" for m in app.metric))
+            app.selectbox(key="oracle_asset").set_value("ETH").run()
+            app.toggle(key="oracle_demo").set_value(False).run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertTrue(any(m.label=="YES probability" and m.value=="—" for m in app.metric))
+            app.radio(key="atlas_module").set_value("ATLAS").run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertEqual(app.text_input(key="atlas_watchlist").value,"SPY, BTC-USD")
+            self.assertFalse(app.toggle(key="atlas_auto").value)
+            self.assertEqual(len(app.session_state["atlas_account"]["history"]),1)
+            app.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertEqual(app.selectbox(key="oracle_asset").value,"ETH")
+            self.assertFalse(app.toggle(key="oracle_demo").value)
+
     def test_bloodhunt_panel_renders(self):
         from bloodhunt_engine import fresh
         from test_bloodhunt import p
@@ -43,7 +68,7 @@ class AppSmokeTest(unittest.TestCase):
         run_scan(state,[p(liquidity=1)],[],lambda _:None,auto=False)
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("bloodhunt_ui.remote",return_value=state):
             app=AppTest.from_file("app.py",default_timeout=30).run()
-            app.checkbox(key="bloodhunt_open").check().run()
+            app.radio(key="atlas_module").set_value("BLOODHUNT").run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
             self.assertTrue(any(m.label=="Pools found" and m.value=="1" for m in app.metric))
             self.assertTrue(any(m.label=="Rejected" and m.value=="1" for m in app.metric))
