@@ -1,4 +1,4 @@
-import json
+import os
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -10,6 +10,10 @@ from streamlit.testing.v1 import AppTest
 from oracle_backtest import analyze, features, training_samples, walk_forward
 from oracle_chart import chart_payload
 from oracle_feed import CandleFeed, HISTORY, MINUTE, Snapshot, parse_candles
+from oracle_log import ForecastLog
+from oracle_collector import resolve_due
+from oracle_performance import calibration, comparison, performance_frame
+import psycopg
 from test_app import sample_quote
 
 
@@ -118,26 +122,95 @@ class OracleIntegrationTests(unittest.TestCase):
         now = pd.Timestamp.now(tz="UTC").floor("min")
         snapshot = Snapshot(candles(now), now)
         feed = Mock()
-        feed.snapshot.return_value = snapshot
+        feed.latest.return_value = snapshot
+        model, _, _ = analyze(snapshot.candles, now)
+        saved = {"issued_at": now, "target_at": now + 15 * MINUTE,
+                 "probability_up": model["p_up"], "reference_usd": model["reference"],
+                 "predicted_usd": model["predicted_usd"], "model_version": model["version"],
+                 "base_rate_up": model["base_rate_up"], "actual_usd": None,
+                 "resolved_at": None, "reason": None}
+        log = Mock()
+        log.save.return_value = saved
+        log.due.return_value = []
+        scored = [dict(saved, issued_at=now - offset * MINUTE,
+                       target_at=now - (offset - 15) * MINUTE,
+                       actual_usd=saved["reference_usd"] + delta,
+                       resolved_at=now)
+                  for offset, delta in ((32, 1), (16, -1))]
+        log.history.return_value = [*scored, saved]
+        log.failures.return_value = []
         with patch.dict("os.environ", {"ATLAS_COINBASE_AUTHORIZED": "true",
+                                       "ATLAS_ORACLE_DATABASE_URL": "test fixture",
                                        "ATLAS_KALSHI_AUTHORIZED": "false"}), \
              patch("market_data.quote", side_effect=sample_quote), \
              patch("live_ui.snapshot", return_value=(None, "offline")), \
              patch("urllib.request.urlopen", side_effect=OSError("offline")), \
-             patch("oracle_prediction_ui.coinbase_feed", return_value=feed):
+             patch("oracle_prediction_ui.coinbase_feed", return_value=feed), \
+             patch("oracle_prediction_ui.prediction_log", return_value=log), \
+             patch("oracle_prediction_ui.start_collector"), \
+             patch("oracle_prediction_ui.start_sampler"), \
+             patch("oracle_prediction_ui.exchange_quote", return_value={
+                 "status": "Live", "price": 100., "event": None}), \
+             patch("oracle_prediction_ui.live_chart") as chart:
             app = AppTest.from_file("app.py", default_timeout=30).run()
             app.radio(key="atlas_module").set_value("ORACLE").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
-            self.assertTrue(any(m.label == "Reference UP probability" and m.value.endswith("%")
-                                for m in app.metric))
-            html = app.get("iframe")[0].proto.srcdoc
-            payload = json.loads(html.split("const payload = ", 1)[1].split(";\n", 1)[0])
-            self.assertIsNotNone(payload["marker"])
-            next(b for b in app.button if b.label == "Record this research forecast").click().run()
-            self.assertEqual(len(app.session_state["oracle_prediction_log"]), 1)
-            feed.snapshot.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
+            self.assertTrue(any("Confidence" in item.proto.body for item in app.get("html")))
+            self.assertIsNotNone(chart.call_args.args[2])
+            log.save.assert_called_once()
+            app.radio(key="oracle_performance_view").set_value("Performance & prediction log").run()
+            self.assertFalse(list(app.exception), [e.message for e in app.exception])
+            self.assertTrue(any("ORACLE PERFORMANCE" in item.value for item in app.markdown))
+            self.assertTrue(any("Confidence calibration" in item.value for item in app.markdown))
+            self.assertTrue(any("Rolling performance" in item.value for item in app.markdown))
+            feed.latest.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
             app.run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
-            self.assertTrue(any("Feed interrupted" in warning.value for warning in app.warning))
-            self.assertTrue(any(m.label == "Reference UP probability" and m.value == "—"
-                                for m in app.metric))
+            self.assertTrue(any("Closed candles delayed" in warning.value for warning in app.warning))
+            self.assertIsNone(chart.call_args.args[2])
+
+
+class ForecastLogTests(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get("ATLAS_ORACLE_TEST_DATABASE_URL"), "PostgreSQL test database required")
+    def test_persistent_forecast_deduplication_and_resolution(self):
+        dsn = os.environ["ATLAS_ORACLE_TEST_DATABASE_URL"]
+        now = pd.Timestamp.now(tz="UTC").floor("min")
+        model, _, _ = analyze(candles(now), now)
+        target = pd.Timestamp(model["target"])
+        log = ForecastLog(dsn)
+        saved = log.save("BTC", model)
+        self.assertIsNotNone(saved)
+        expired = dict(model, at=(now - 30 * MINUTE).isoformat(),
+                       target=(now - 15 * MINUTE).isoformat())
+        self.assertIsNone(log.save("BTC", expired))
+        reopened = ForecastLog(dsn)
+        self.assertEqual(reopened.save("BTC", dict(model, p_up=.999)), saved)
+        self.assertIsNotNone(reopened.save("ETH", model))
+        with self.assertRaises(psycopg.Error), reopened.connect() as db:
+            db.execute("UPDATE oracle_live_forecasts SET probability_up = .99")
+        close = pd.DataFrame({"Close": [model["reference"] + 2]}, index=[target - MINUTE])
+        self.assertFalse(reopened.due("BTC", target - MINUTE))
+        resolve_due(reopened, "BTC", close, target)
+        resolve_due(reopened, "ETH", close.iloc[:0], target + 6 * MINUTE)
+        resolve_due(reopened, "BTC", close * 2, target + MINUTE)
+        btc = [row for row in ForecastLog(dsn).history("BTC") if row["issued_at"] == now]
+        eth = [row for row in reopened.history("ETH") if row["issued_at"] == now]
+        self.assertEqual(btc[0]["actual_usd"], model["reference"] + 2)
+        self.assertIsNone(eth[0]["actual_usd"])
+        self.assertIn("Exact target candle", eth[0]["reason"])
+
+    def test_verified_metrics_and_chart_markers(self):
+        now = pd.Timestamp("2026-12-01T13:00:00Z")
+        common = {"issued_at": now, "reference_usd": 100., "predicted_usd": 102.,
+                  "probability_up": .8, "base_rate_up": .5, "resolved_at": now + 15 * MINUTE}
+        rows = [dict(common, actual_usd=103.), dict(common, actual_usd=99.),
+                dict(common, actual_usd=None), dict(common, actual_usd=None, resolved_at=None)]
+        frame = performance_frame(rows)
+        self.assertEqual(list(frame.status), ["Correct", "Incorrect", "Unverifiable", "Pending"])
+        scores = comparison(frame)
+        self.assertAlmostEqual(scores.loc["Oracle", "Accuracy"], .5)
+        self.assertAlmostEqual(scores.loc["Oracle", "Price MAE (USD)"], 2.)
+        calibrate = calibration(frame.loc[frame.actual_usd.notna()])
+        self.assertEqual(calibrate["Forecasts"].sum(), 2)
+        marker = chart_payload(candles(now), None, frame.iloc[:1].to_dict("records"))["markers"][0]
+        self.assertIn("Correct", marker["text"])

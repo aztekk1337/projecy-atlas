@@ -82,6 +82,9 @@ class CandleFeed:
         self.failures = {}
         self.rate_limit_until = None
 
+    def latest(self, asset):
+        return self.snapshots.get(asset)
+
     def snapshot(self, asset):
         if asset not in ASSETS:
             raise ValueError("Unsupported Coinbase asset")

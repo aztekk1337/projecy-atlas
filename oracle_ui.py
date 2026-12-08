@@ -1,11 +1,9 @@
 """Oracle read-only research predictions and market display; no contract settlement or execution."""
 import streamlit as st
-from live_ui import oracle_live
 from oracle_prediction_ui import prediction_panel
 from oracle_feed import ASSETS
 import plotly.graph_objects as go
 
-HORIZONS = ("15 minutes", "1 hour", "Daily")
 # Fixed synthetic values, not crypto prices, live markets, or model outputs.
 DEMO_PATH = (100, 100.2, 99.9, 100.4, 100.1, 100.5, 100.3, 100.8,
              100.6, 100.9, 100.7, 101.1, 100.8, 101.3, 101.2, 101.5)
@@ -28,7 +26,7 @@ def preview_chart():
 
 def oracle_panel():
     st.html("""<style>
-    .oracle-hero{position:relative;overflow:hidden;border:1px solid #794052;border-radius:6px;padding:22px 18px;background:radial-gradient(ellipse at 90% 15%,#44213d 0%,transparent 55%),linear-gradient(135deg,#220a16,#0e0812);margin-bottom:4px}
+    .oracle-hero{position:relative;overflow:hidden;border:1px solid #794052;border-radius:6px;padding:12px 16px;background:radial-gradient(ellipse at 90% 15%,#44213d 0%,transparent 55%),linear-gradient(135deg,#220a16,#0e0812);margin-bottom:4px}
     .oracle-hero::after{content:"";position:absolute;inset:6px;border:1px solid #ad688233;pointer-events:none}
     .oracle-overline{position:relative;z-index:1;color:#e2a0bb;font-size:.69rem;letter-spacing:.19em;font-weight:700}
     .oracle-title{position:relative;z-index:1;font:700 clamp(1.7rem,6vw,3rem) Georgia,serif;letter-spacing:.05em;color:#fff0f5;margin:9px 0;text-shadow:0 0 18px #d66c8a66}
@@ -45,23 +43,19 @@ def oracle_panel():
     .oracle-prob strong{display:block;font-size:clamp(1.7rem,5vw,2.5rem);font-variant-numeric:tabular-nums}
     .oracle-meter{height:7px;border-radius:5px;overflow:hidden;display:flex;background:#321723;margin-bottom:6px}
     .oracle-meter i{display:block;height:100%}
-    @media(max-width:600px){.oracle-hero{padding:17px 13px}.oracle-seal{opacity:.42;right:-19px;width:104px;height:104px}.oracle-sub{max-width:83%}.oracle-prob{padding:9px}.oracle-probs{gap:7px}.oracle-overline{font-size:.63rem;letter-spacing:.1em}.oracle-title{font-size:clamp(1.45rem,6.5vw,2.2rem)}.oracle-state{letter-spacing:.06em}}
+    @media(max-width:600px){.oracle-hero{padding:11px 13px}.oracle-seal{display:none}.oracle-sub{max-width:83%}.oracle-prob{padding:9px}.oracle-probs{gap:7px}.oracle-overline{font-size:.63rem;letter-spacing:.1em}.oracle-title{font-size:clamp(1.45rem,6.5vw,2.2rem)}.oracle-state{letter-spacing:.06em}}
     </style>
     <div class="oracle-hero">
     <div class="oracle-seal" aria-hidden="true"></div>
-    <div class="oracle-overline">03 / AZTEKK SYSTEMS · DIVINATION PROTOCOL</div>
+    <div class="oracle-overline">CRIMSON PROTOCOL</div>
     <div class="oracle-title">PROJECT ORACLE</div>
-    <div class="oracle-sub">Cryptocurrency prediction intelligence · Event contract research</div>
-    <div class="oracle-state">◈ DATA TERMINAL / RESEARCH MODEL V2</div>
+    <div class="oracle-sub">15-minute crypto forecasts</div>
     </div>""")
-    st.info("Research model active when sufficient fresh data is available. Kalshi outcome prediction, paper settlement and real orders are disabled.")
-    a,b=st.columns(2)
-    a.selectbox("Asset", ASSETS, key="oracle_asset")
-    b.selectbox("Contract horizon preview", HORIZONS, key="oracle_horizon")
-    demo=st.toggle("Show illustrative demo values",value=False,key="oracle_demo")
-    asset=st.session_state.oracle_asset
-    horizon=st.session_state.oracle_horizon
-    st.markdown(f"**{asset} · {horizon}**")
+    st.selectbox("Market", ASSETS, key="oracle_asset")
+    with st.expander("Oracle information"):
+        st.caption("15-minute Coinbase direction research and read-only Kalshi contract quotes.")
+        demo = st.toggle("Show illustrative demo values", value=False, key="oracle_demo")
+    asset = st.session_state.oracle_asset
     if demo:
         st.caption("Illustrative contract type.")
         st.html("""<div class="oracle-probs">
@@ -80,4 +74,3 @@ def oracle_panel():
         b.button("Paper NO", disabled=True, width="stretch")
     else:
         prediction_panel(asset)
-        oracle_live(asset,horizon)

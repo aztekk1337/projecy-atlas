@@ -1,0 +1,428 @@
+"""Read-only, shared Coinbase Exchange and authenticated Kalshi market streams."""
+
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+import json
+import random
+from threading import Event, RLock, Thread
+import time
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa
+from websockets.exceptions import InvalidStatus, WebSocketException
+from websockets.sync.client import connect
+
+from live_data import SERIES, kalshi_markets, timestamp
+
+COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
+KALSHI_PATH = "/trade-api/ws/v2"
+KALSHI_WS = "wss://external-api-ws.kalshi.com" + KALSHI_PATH
+PRODUCTS = {f"{asset}-USD" for asset in SERIES}
+MARKET_CHANNELS = ["ticker", "trade", "orderbook_delta"]
+
+
+def kalshi_headers(key_id, key, millis=None):
+    stamp = str(int(time.time() * 1000) if millis is None else millis)
+    message = (stamp + "GET" + KALSHI_PATH).encode()
+    if isinstance(key, ed25519.Ed25519PrivateKey):
+        signature = key.sign(message)
+    elif isinstance(key, rsa.RSAPrivateKey):
+        signature = key.sign(message, padding.PSS(mgf=padding.MGF1(hashes.SHA256()),
+                                                 salt_length=padding.PSS.DIGEST_LENGTH), hashes.SHA256())
+    else:
+        raise ValueError("Unsupported Kalshi signing key")
+    return {"KALSHI-ACCESS-KEY": key_id, "KALSHI-ACCESS-TIMESTAMP": stamp,
+            "KALSHI-ACCESS-SIGNATURE": base64.b64encode(signature).decode()}
+
+
+def decimal(value):
+    try:
+        parsed = Decimal(str(value))
+        return parsed if parsed.is_finite() else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def levels(rows, maximum=None):
+    book = {}
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 2:
+            raise ValueError("Invalid price level")
+        price, size = map(decimal, row)
+        if price is None or size is None or price < 0 or size < 0:
+            raise ValueError("Invalid price level")
+        if maximum is not None and price > maximum:
+            raise ValueError("Invalid quote probability")
+        if size:
+            book[price] = size
+    return book
+
+
+def source_time(message, key="ts_ms"):
+    value = message.get(key)
+    if isinstance(value, int) and 0 < value < 10**14:
+        return value / 1000
+    at = timestamp(message.get("time") or message.get("ts"))
+    return at.timestamp() if at else None
+
+
+def event(value, message, received):
+    return {"value": value, "source": source_time(message), "received": received}
+
+
+def health(connected, observation, now):
+    if not connected:
+        return "Disconnected"
+    if observation is None:
+        return "Connecting"
+    age = now - observation["received"]
+    source = observation["source"]
+    if age > 30 or (source is not None and now - source > 30):
+        return "Stale"
+    if source is None or age > 5 or not -1 <= now - source <= 5:
+        return "Delayed"
+    return "Live"
+
+
+def retry_after(value):
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        try:
+            return max(1, parsedate_to_datetime(value).timestamp() - time.time())
+        except (ValueError, TypeError):
+            return 60
+
+
+def retry_delay(error):
+    if not isinstance(error, InvalidStatus):
+        return 0
+    if error.response.status_code == 429:
+        return retry_after(error.response.headers.get("Retry-After"))
+    return 60 if error.response.status_code in (401, 403) else 0
+
+
+class RecoverStream(Exception):
+    """A subscription or sequence must be recovered from a fresh snapshot."""
+
+
+class MarketSocket:
+    def __init__(self, url, headers=lambda: {}, dial=connect):
+        self.url, self.headers, self.dial = url, headers, dial
+        self.lock, self.stop = RLock(), Event()
+        self.connected = False
+        self.error = ""
+        self.worker = None
+
+    def start(self):
+        with self.lock:
+            if self.worker is None:
+                self.worker = Thread(target=self.run, daemon=True)
+                self.worker.start()
+        return self
+
+    def run(self):
+        backoff = 1
+        while not self.stop.is_set():
+            started = time.monotonic()
+            minimum = 0
+            try:
+                with self.dial(self.url, additional_headers=self.headers(), open_timeout=8,
+                               ping_interval=10, ping_timeout=10, max_size=8_000_000) as socket:
+                    with self.lock:
+                        self.reset()
+                        self.connected = True
+                        self.error = ""
+                    self.session(socket)
+            except (OSError, WebSocketException, RecoverStream, ValueError) as error:
+                minimum = retry_delay(error)
+                with self.lock:
+                    self.error = (f"HTTP {error.response.status_code}" if isinstance(error, InvalidStatus)
+                                  else str(error) if isinstance(error, RecoverStream)
+                                  else type(error).__name__)
+            finally:
+                with self.lock:
+                    self.connected = False
+            if time.monotonic() - started > 30:
+                backoff = 1
+            self.stop.wait(max(minimum, backoff + random.uniform(0, .5)))
+            backoff = min(30, backoff * 2)
+
+    @staticmethod
+    def receive(socket):
+        try:
+            message = json.loads(socket.recv(timeout=1))
+        except TimeoutError:
+            return None
+        if not isinstance(message, dict):
+            raise RecoverStream("Invalid exchange message")
+        if message.get("type") == "error":
+            raise RecoverStream("Exchange rejected the market subscription")
+        return message
+
+
+class CoinbaseStream(MarketSocket):
+    def __init__(self, dial=connect):
+        super().__init__(COINBASE_WS, dial=dial)
+        self.reset()
+
+    def reset(self):
+        self.books = {}
+        self.trades = {}
+        self.tickers = {}
+        self.last_heartbeat = time.monotonic()
+
+    def session(self, socket):
+        socket.send(json.dumps({"type": "subscribe", "product_ids": sorted(PRODUCTS),
+                                "channels": ["ticker", "matches", "level2_batch", "heartbeat"]}))
+        while not self.stop.is_set():
+            message = self.receive(socket)
+            if message:
+                self.apply(message, time.time())
+            if time.monotonic() - self.last_heartbeat > 15:
+                raise RecoverStream("Coinbase heartbeat timed out")
+
+    def apply(self, message, received):
+        product, kind = message.get("product_id"), message.get("type")
+        if product not in PRODUCTS:
+            return
+        with self.lock:
+            if kind == "heartbeat":
+                self.last_heartbeat = time.monotonic()
+            elif kind in ("ticker", "match", "last_match"):
+                price, when = decimal(message.get("price")), source_time(message)
+                if price is None or price <= 0 or when is None:
+                    return
+                destination = self.tickers if kind == "ticker" else self.trades
+                previous = destination.get(product)
+                if previous is None or when >= previous["source"]:
+                    destination[product] = event(float(price), message, received)
+            elif kind == "snapshot":
+                self.books[product] = (levels(message.get("bids", [])), levels(message.get("asks", [])),
+                                       event(None, message, received))
+            elif kind in ("l2update", "level2") and product in self.books:
+                bids, asks, _ = self.books[product]
+                for side, raw_price, raw_size in message.get("changes", []):
+                    price, size = decimal(raw_price), decimal(raw_size)
+                    if side not in ("buy", "sell") or price is None or size is None or price <= 0 or size < 0:
+                        raise RecoverStream("Invalid Coinbase book update")
+                    book = bids if side == "buy" else asks
+                    if size:
+                        book[price] = size
+                    else:
+                        book.pop(price, None)
+                self.books[product] = (bids, asks, event(None, message, received))
+
+    def view(self, asset, now=None):
+        now = time.time() if now is None else now
+        product = f"{asset}-USD"
+        with self.lock:
+            observations = [item for item in (self.tickers.get(product), self.trades.get(product)) if item]
+            trade = max(observations, key=lambda item: item["source"], default=None)
+            bids, asks, book = self.books.get(product, ({}, {}, None))
+            status = health(self.connected, trade, now)
+            book_status = health(self.connected, book, now)
+            return {"price": trade["value"] if trade else None, "event": trade, "status": status,
+                    "bid": float(max(bids)) if bids and book_status == "Live" else None,
+                    "ask": float(min(asks)) if asks and book_status == "Live" else None,
+                    "book_status": book_status, "error": self.error}
+
+
+class KalshiStream(MarketSocket):
+    def __init__(self, key_id, pem, dial=connect, discover=None):
+        key = serialization.load_pem_private_key(pem.encode(), password=None)
+        kalshi_headers(key_id, key)  # Validate algorithm before starting a thread.
+        super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), dial=dial)
+        self.discover = discover or (lambda asset: kalshi_markets(asset, self.throttled))
+        self.discovery_retry_at = 0
+        self.contracts, self.discovery_error = {}, {}
+        self.inactive = {}
+        self.wakeup = Event()
+        self.discovery_worker = None
+        self.reset()
+
+    def start(self):
+        with self.lock:
+            if self.discovery_worker is None:
+                self.discovery_worker = Thread(target=self.discover_contracts, daemon=True)
+                self.discovery_worker.start()
+        return super().start()
+
+    def reset(self):
+        self.books, self.sequences, self.tickers, self.trades = {}, {}, {}, {}
+
+    def throttled(self, retry):
+        with self.lock:
+            self.discovery_retry_at = max(self.discovery_retry_at, time.monotonic() + retry_after(retry))
+
+    def discover_contracts(self):
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            while not self.stop.is_set():
+                with self.lock:
+                    delay = self.discovery_retry_at - time.monotonic()
+                if delay > 0 and self.stop.wait(delay):
+                    break
+                next_wait = 12
+                for asset, (markets, error) in zip(SERIES, pool.map(self.discover, SERIES)):
+                    with self.lock:
+                        now = time.time()
+                        self.inactive = {ticker: until for ticker, until in self.inactive.items() if until > now}
+                        self.discovery_error[asset] = error
+                        if not error:
+                            row = next((row for row in markets if row["ticker"] not in self.inactive
+                                        and timestamp(row["close"]).timestamp() > now), None)
+                            self.contracts[asset] = row
+                        row = self.contracts.get(asset)
+                        if row:
+                            remaining = timestamp(row["close"]).timestamp() - now
+                            if remaining > 0:
+                                next_wait = min(next_wait, max(1, remaining + 0.1))
+                        elif not error:
+                            next_wait = min(next_wait, 4)
+                self.wakeup.wait(next_wait)
+                self.wakeup.clear()
+
+    def active(self):
+        now = time.time()
+        with self.lock:
+            return {row["ticker"] for row in self.contracts.values()
+                    if row and timestamp(row["close"]).timestamp() > now
+                    and row["ticker"] not in self.inactive}
+
+    def session(self, socket):
+        command_id = 0
+        desired, subscriptions, retiring = set(), {}, set()
+        sent_at = None
+
+        def send(command, params):
+            nonlocal command_id
+            command_id += 1
+            socket.send(json.dumps({"id": command_id, "cmd": command, "params": params}))
+            return command_id
+
+        send("subscribe", {"channels": ["market_lifecycle_v2"]})
+        while not self.stop.is_set():
+            selected = self.active()
+            if sent_at is not None and time.monotonic() - sent_at > 10:
+                raise RecoverStream("Kalshi subscription acknowledgement timed out")
+            if selected != desired and sent_at is None:
+                if subscriptions:
+                    retiring = set(subscriptions.values())
+                    send("unsubscribe", {"sids": sorted(retiring)})
+                    subscriptions.clear()
+                    sent_at = time.monotonic()
+                else:
+                    desired = selected
+                    with self.lock:
+                        self.reset()
+                    if desired:
+                        send("subscribe", {"channels": MARKET_CHANNELS,
+                                           "market_tickers": sorted(desired)})
+                        sent_at = time.monotonic()
+            message = self.receive(socket)
+            if not message:
+                continue
+            if message.get("type") == "subscribed":
+                subscription = message.get("msg", {})
+                channel, sid = subscription.get("channel"), subscription.get("sid")
+                if channel in MARKET_CHANNELS and isinstance(sid, int):
+                    subscriptions[channel] = sid
+                    if len(subscriptions) == len(MARKET_CHANNELS):
+                        sent_at = None
+            elif message.get("type") == "unsubscribed":
+                sid = message.get("sid", message.get("msg", {}).get("sid"))
+                if sid in retiring:
+                    retiring.remove(sid)
+                    if not retiring:
+                        sent_at = None
+                        desired.clear()
+            elif message.get("type") == "market_lifecycle_v2":
+                self.apply(message, time.time(), selected)
+            elif message.get("sid") in subscriptions.values():
+                self.apply(message, time.time(), selected)
+
+    def apply(self, message, received, desired):
+        kind, payload = message.get("type"), message.get("msg")
+        if not isinstance(payload, dict):
+            return
+        ticker = payload.get("market_ticker")
+        if not isinstance(ticker, str) or not ticker.startswith(tuple(f"{s}-" for s in SERIES.values())):
+            return
+        with self.lock:
+            if kind == "market_lifecycle_v2":
+                event_type = payload.get("event_type")
+                if event_type in ("deactivated", "determined", "settled"):
+                    self.inactive[ticker] = received + 3600
+                elif event_type == "activated":
+                    self.inactive.pop(ticker, None)
+                self.wakeup.set()
+                return
+            if ticker not in desired:
+                return
+            if kind == "ticker":
+                self.tickers[ticker] = event(payload, payload, received)
+            elif kind == "trade":
+                self.trades[ticker] = event(payload, payload, received)
+            elif kind in ("orderbook_snapshot", "orderbook_delta"):
+                sid, seq = message.get("sid"), message.get("seq")
+                if not isinstance(seq, int) or not isinstance(sid, int):
+                    raise RecoverStream("Kalshi book sequence unavailable")
+                previous = self.sequences.get(sid)
+                if previous is not None and seq <= previous:
+                    return
+                if previous is not None and seq != previous + 1:
+                    raise RecoverStream("Kalshi book sequence gap")
+                self.sequences[sid] = seq
+                if kind == "orderbook_snapshot":
+                    self.books[ticker] = (levels(payload.get("yes_dollars_fp", []), 1),
+                                          levels(payload.get("no_dollars_fp", []), 1),
+                                          event(None, payload, received))
+                elif ticker in self.books:
+                    yes, no, _ = self.books[ticker]
+                    price, delta = decimal(payload.get("price_dollars")), decimal(payload.get("delta_fp"))
+                    side = payload.get("side")
+                    if price is None or not 0 <= price <= 1 or delta is None or side not in ("yes", "no"):
+                        raise RecoverStream("Invalid Kalshi book update")
+                    book = yes if side == "yes" else no
+                    total = book.get(price, 0) + delta
+                    if total < 0:
+                        raise RecoverStream("Kalshi order book lost a price level")
+                    if total:
+                        book[price] = total
+                    else:
+                        book.pop(price, None)
+                    self.books[ticker] = (yes, no, event(None, payload, received))
+
+    def view(self, asset, now=None):
+        now = time.time() if now is None else now
+        with self.lock:
+            contract = self.contracts.get(asset)
+            if not contract or contract["ticker"] in self.inactive or timestamp(contract["close"]).timestamp() <= now:
+                return {"contract": None, "status": "Connecting" if self.connected else "Disconnected",
+                        "error": self.error or self.discovery_error.get(asset, "")}
+            ticker = contract["ticker"]
+            yes, no, book = self.books.get(ticker, ({}, {}, None))
+            quote = self.tickers.get(ticker)
+            observation = book or quote
+            status = health(self.connected, observation, now)
+            bid_yes = max(yes, default=None)
+            bid_no = max(no, default=None)
+            if book is not None:
+                yes_bid, no_bid = bid_yes, bid_no
+                yes_ask = 1 - bid_no if bid_no is not None else None
+                no_ask = 1 - bid_yes if bid_yes is not None else None
+            elif quote:
+                yes_bid = decimal(quote["value"].get("yes_bid_dollars"))
+                yes_ask = decimal(quote["value"].get("yes_ask_dollars"))
+                no_bid = 1 - yes_ask if yes_ask is not None else None
+                no_ask = 1 - yes_bid if yes_bid is not None else None
+            else:
+                yes_bid = yes_ask = no_bid = no_ask = None
+            prices = {k: float(v) if v is not None and 0 <= v <= 1 else None
+                      for k, v in (("yes_bid", yes_bid), ("yes_ask", yes_ask),
+                                   ("no_bid", no_bid), ("no_ask", no_ask))}
+            return {"contract": dict(contract), "status": status, "event": observation,
+                    "trade": self.trades.get(ticker), "error": self.error, **prices}

@@ -38,7 +38,9 @@ def training_samples(data):
     # Require the entire forecast window to contain completed contiguous bars.
     continuous = data.close.rolling(HORIZON + 1).count().shift(-HORIZON).eq(HORIZON + 1)
     candidates = data.loc[(data.index.minute % HORIZON == 0) & continuous].copy()
-    candidates["outcome"] = (target_close.loc[candidates.index] > candidates.close).astype(int)
+    realized_close = target_close.loc[candidates.index]
+    candidates["outcome"] = (realized_close > candidates.close).astype(int)
+    candidates["log_return"] = np.log(realized_close / candidates.close)
     return candidates.dropna(subset=[*FEATURES, "regime"])
 
 
@@ -120,9 +122,14 @@ def analyze(candles, now):
     current = data.iloc[[-1]].dropna(subset=[*FEATURES, "regime"])
     if current.empty:
         return None, report, "Recent candles are incomplete or have zero volatility."
+    current_probabilities = probabilities(samples, current).iloc[0]
+    similar = samples.loc[samples.regime.eq(current.regime.iloc[0]), "log_return"]
+    median_return = (similar if len(similar) >= 10 else samples.log_return).median()
     prediction = {
-        "version": f"coinbase-walk-forward-v2 / {chosen}",
-        "p_up": float(probabilities(samples, current)[chosen].iloc[0]),
+        "version": f"coinbase-walk-forward-v3 / {chosen}",
+        "p_up": float(current_probabilities[chosen]),
+        "predicted_usd": float(current.close.iloc[0] * np.exp(median_return)),
+        "base_rate_up": float(current_probabilities["Base rate"]),
         "at": at.isoformat(),
         "target": (at + HORIZON * MINUTE).isoformat(),
         "reference": float(current.close.iloc[0]),
