@@ -63,7 +63,7 @@ class AppSmokeTest(unittest.TestCase):
             app.selectbox(key="oracle_asset").set_value("ETH").run()
             app.toggle(key="oracle_demo").set_value(False).run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
-            self.assertTrue(any(m.label=="YES probability" and m.value=="—" for m in app.metric))
+            self.assertTrue(any(m.label=="Reference UP probability" and m.value=="—" for m in app.metric))
             app.radio(key="atlas_module").set_value("ATLAS").run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
             self.assertEqual(app.text_input(key="atlas_watchlist").value,"SPY, BTC-USD")
