@@ -28,8 +28,10 @@ class LiveTests(unittest.TestCase):
 
     def test_authorization_fails_closed(self):
         import os
-        from live_ui import kalshi_authorized
-        with patch.dict(os.environ,{"ATLAS_KALSHI_AUTHORIZED":"false"}):
-            self.assertFalse(kalshi_authorized())
-        with patch.dict(os.environ,{"ATLAS_KALSHI_AUTHORIZED":"true"}):
-            self.assertTrue(kalshi_authorized())
+        from live_ui import server_opt_in
+        for key in ("ATLAS_KALSHI_AUTHORIZED", "ATLAS_COINBASE_AUTHORIZED"):
+            with self.subTest(key=key):
+                with patch.dict(os.environ, {key: "false"}):
+                    self.assertFalse(server_opt_in(key))
+                with patch.dict(os.environ, {key: "true"}):
+                    self.assertTrue(server_opt_in(key))

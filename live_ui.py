@@ -32,13 +32,13 @@ def show_reference(symbol):
 def cents(value):
     return "—" if value is None else f"{value*100:.1f}¢"
 
-def kalshi_authorized():
+def server_opt_in(key):
     # Server-side opt-in only. Do not expose an authorization switch to visitors.
-    env=os.environ.get("ATLAS_KALSHI_AUTHORIZED")
+    env=os.environ.get(key)
     if env is not None:
         return env.strip().lower()=="true"
     try:
-        value=st.secrets.get("ATLAS_KALSHI_AUTHORIZED",False)
+        value=st.secrets.get(key,False)
         return value is True or (isinstance(value,str) and value.strip().lower()=="true")
     except Exception:
         return False
@@ -51,7 +51,7 @@ def oracle_live(asset,horizon):
     st.markdown("#### Kalshi contract radar")
     if horizon!="15 minutes":
         st.caption("Contract discovery currently covers 15-minute series only.")
-    elif not kalshi_authorized():
+    elif not server_opt_in("ATLAS_KALSHI_AUTHORIZED"):
         st.info("KALSHI / DISABLED — server-side authorization required.")
         with st.expander("Enable the Kalshi feed"):
             st.write("After confirming permitted data use and private access or obtaining redistribution authorization, open Streamlit app settings > Secrets, add the setting below and reboot. This does not grant permission from Kalshi.")
@@ -107,6 +107,3 @@ def oracle_live(asset,horizon):
                     st.text(r["secondary_rules"])
             st.caption("Closing time is not necessarily settlement time.")
     st.markdown("[Official Kalshi markets](https://kalshi.com/markets)")
-    st.markdown("#### Crypto reference chart")
-    show_reference(asset+"-USD")
-    st.caption("This chart is separate from the official settlement index. [Kalshi crypto settlement methodology](https://help.kalshi.com/en/articles/13823838-crypto-markets).")

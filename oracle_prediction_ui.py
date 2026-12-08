@@ -1,65 +1,100 @@
-"""Oracle-only forecast and observation logging; no orders or settlement."""
+"""Oracle's synchronized candle chart, backtest and session observations."""
+
 from datetime import datetime, timezone
+
 import pandas as pd
 import streamlit as st
-from live_ui import snapshot
-from oracle_model import forecast, record, resolve, results
+
+from live_ui import server_opt_in
+from oracle_backtest import analyze
+from oracle_chart import chart_html
+from oracle_feed import CandleFeed, MINUTE
+from oracle_model import record, resolve, results
+
+AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
+
+
+@st.cache_resource
+def coinbase_feed():
+    return CandleFeed()
+
+
+@st.cache_data(max_entries=16, show_spinner=False)
+def analyze_snapshot(candles):
+    return analyze(candles, candles.index[-1] + MINUTE)
+
 
 @st.fragment(run_every="10s")
-def prediction_panel(asset,horizon):
-    st.markdown("#### Oracle research model")
-    if horizon!="15 minutes":
-        st.info("The research model currently supports the 15-minute reference-price horizon only.")
-        return
-    st.caption("Forecast: whether the USD reference close 15 minutes after the last completed minute is strictly higher. Not a Kalshi YES/NO estimate or settlement index.")
-    auto=st.toggle("Automatically record research predictions",value=False,key="oracle_record_auto")
-    log=st.session_state.setdefault("oracle_prediction_log",[])
-    now=datetime.now(timezone.utc)
-    item,error=snapshot(asset+"-USD")
-    if item and "history" in item:
-        resolve(log,asset,item["history"],now)
-        model,problem=forecast(item["history"],now)
+def prediction_panel(asset):
+    st.markdown("#### Oracle crypto chart")
+    product = f"{asset}-USD"
+    # Keep earlier Yahoo observations isolated from Coinbase reference outcomes.
+    reference = f"Coinbase · {product}"
+    log = st.session_state.setdefault("oracle_prediction_log", [])
+    model, report = None, None
+    if not server_opt_in(AUTHORIZATION):
+        problem = "Coinbase Exchange feed disabled. Server-side data-use authorization is required."
     else:
-        model,problem=None,error or "Historical reference unavailable."
+        feed = coinbase_feed().snapshot(asset)
+        now = pd.Timestamp(datetime.now(timezone.utc))
+        st.caption(f"Coinbase Exchange · {product} · closed 1-minute USD candles · UTC")
+        if feed.observed is not None:
+            st.caption(f"Last successful refresh · {feed.observed:%Y-%m-%d %H:%M:%S} UTC")
+        if feed.error:
+            st.warning(f"Feed interrupted ({feed.error}). Next retry eligible at "
+                       f"{feed.retry_at:%H:%M:%S} UTC. Displayed candles may be old.")
+        problem = "Waiting for completed candles."
+        if not feed.candles.empty:
+            if not feed.error and feed.fresh(now):
+                resolve(log, reference, feed.candles.Close, now)
+            model, report, problem = analyze_snapshot(feed.candles)
+            if not feed.fresh(now) or feed.error:
+                model, problem = None, "Forecast paused until the feed returns fresh candles."
+            st.iframe(chart_html(feed.candles, model), height=380,
+                      alt=f"{product} candlestick chart with Oracle forecast")
+            latest = feed.candles.index[-1] + MINUTE
+            st.caption(f"Latest displayed close · {latest:%Y-%m-%d %H:%M} UTC")
+    a, b = st.columns(2)
+    a.metric("Reference UP probability", f"{model['p_up']:.1%}" if model else "—")
+    b.metric("Reference NOT UP probability", f"{1-model['p_up']:.1%}" if model else "—")
+    auto = st.toggle("Automatically record research predictions", key="oracle_record_auto",
+                     disabled=not bool(model))
     if model:
-        a,b=st.columns(2)
-        a.metric("Reference UP probability",f"{100*model['p_up']:.1f}%")
-        b.metric("Reference NOT UP probability",f"{100*(1-model['p_up']):.1f}%")
-        st.progress(model["p_up"])
-        st.caption(f"Experimental {model['version']} · momentum regime: {model['regime']} · comparable windows: {model['similar']}")
-        st.caption("Reference close UTC: "+model["at"]+" · forecast target UTC: "+model["target"])
-        st.write(f"Starting reference: ${model['reference']:,.6g}")
-        with st.expander("Historical validation",expanded=True):
-            a,b=st.columns(2)
-            a.metric("Holdout accuracy",f"{model['accuracy']:.1%}")
-            b.metric("Holdout Brier score",f"{model['brier']:.3f}")
-            st.caption(f"Earlier training windows: {model['training']} · later non-overlapping holdout: {model['holdout']} · historical base-rate Brier: {model['baseline_brier']:.3f}. Lower Brier is better.")
-            if model["brier"]>=model["baseline_brier"]:
-                st.warning("This model did not beat the historical base-rate benchmark on the holdout.")
-            st.caption("Small rolling dataset, unvalidated across regimes. Historical reference outcomes are not official Kalshi results.")
-        if auto and len(log)<1000:
-            record(log,asset,model)
-        if st.button("Record this research forecast",disabled=auto or len(log)>=1000,key="oracle_record_once"):
-            if record(log,asset,model):
+        st.caption(f"${model['reference']:,.6g} at {model['at']} · target {model['target']} · "
+                   f"{report['candidate']}")
+        if auto and len(log) < 1000:
+            record(log, reference, model)
+        if st.button("Record this research forecast", disabled=auto or len(log) >= 1000):
+            if record(log, reference, model):
                 st.success("Research forecast recorded.")
             else:
-                st.info("A forecast for this asset already covers this interval.")
+                st.info("A recorded forecast already covers this interval.")
     else:
-        a,b=st.columns(2)
-        a.metric("Reference UP probability","—")
-        b.metric("Reference NOT UP probability","—")
-        st.warning(problem)
-    st.markdown("#### Recorded research results")
-    stats=results(log)
-    a,b=st.columns(2)
-    a.metric("Recorded forecasts",len(log))
-    b.metric("Resolved references",stats["count"])
-    a,b=st.columns(2)
-    a.metric("Observed accuracy","—" if stats["accuracy"] is None else f"{stats['accuracy']:.1%}")
-    b.metric("Observed Brier","—" if stats["brier"] is None else f"{stats['brier']:.3f}")
+        st.info(problem)
+    st.caption("Oracle estimates whether the Coinbase USD close rises over 15 minutes. "
+               "Kalshi contracts use their own settlement methodology.")
+
+    if report:
+        with st.expander("Walk-forward backtest", expanded=True):
+            st.caption(f"{report['training']} initial windows, {report['validation']} model-selection "
+                       f"windows, and {report['holdout']} later evaluation windows. Outcomes are "
+                       "non-overlapping. Models refit on earlier resolved windows.")
+            st.dataframe(report["scores"].style.format({"Brier": "{:.4f}", "Accuracy": "{:.1%}"}))
+            st.caption("Lower Brier is better. This rolling sample measures historical performance.")
+            st.download_button("Export backtest CSV", report["observations"].to_csv(index=False),
+                               f"oracle-{product}-backtest.csv", "text/csv")
+    selected_log = [entry for entry in log if entry["asset"] == reference]
+    if selected_log:
+        stats = results(selected_log)
+        with st.expander("Recorded forecasts"):
+            a, b = st.columns(2)
+            a.metric("Recorded forecasts", len(selected_log))
+            b.metric("Resolved references", stats["count"])
+            if stats["count"]:
+                st.write(f"Observed accuracy {stats['accuracy']:.1%} · Brier {stats['brier']:.3f}")
+            st.dataframe(pd.DataFrame(list(reversed(selected_log[-100:]))), hide_index=True)
     if log:
-        st.dataframe(pd.DataFrame(list(reversed(log[-100:]))),hide_index=True)
-        st.download_button("Export prediction research CSV",pd.DataFrame(log).to_csv(index=False),"oracle_research.csv","text/csv")
-    if len(log)>=1000:
-        st.warning("Session log is full; export before starting a new session.")
-    st.caption("Session-only observations; only selected asset is refreshed. Missing exact target bars are not invented. No simulated payout or real orders.")
+        st.download_button("Export session forecasts CSV", pd.DataFrame(log).to_csv(index=False),
+                           "oracle_research.csv", "text/csv")
+    if len(log) >= 1000:
+        st.warning("Session log is full. Export it before starting a new session.")
