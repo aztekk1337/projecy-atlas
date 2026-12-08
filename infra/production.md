@@ -2,7 +2,7 @@
 
 ## Dashboard without a prediction ledger
 
-To display forecasts without recording them, leave both `ATLAS_ORACLE_DATABASE_URL` and `ATLAS_ORACLE_DATA_DIR` unset on Streamlit. With Compose, set `ATLAS_ORACLE_DATA_DIR=` and leave `ATLAS_ORACLE_DATABASE_URL` unset before starting the dashboard. Fresh Coinbase-based forecasts are labeled **Unrecorded forecast** in the card and chart. Kalshi connectivity is configured independently. Prediction history, live performance reporting, the background collector, and backups require PostgreSQL.
+To display forecasts without recording them, leave both `ATLAS_ORACLE_DATABASE_URL` and `ATLAS_ORACLE_DATA_DIR` unset on Streamlit. With Compose, set `ATLAS_ORACLE_DATA_DIR=` and leave `ATLAS_ORACLE_DATABASE_URL` unset before starting the dashboard. Fresh Coinbase-based forecasts are labeled **Unrecorded forecast** in the card and chart. Kalshi connectivity is configured independently. Prediction history, live performance reporting, and the background collector require a persistent ledger. The [Discord setup guide](discord.md) covers JSONL storage and its volume backups.
 
 ## PostgreSQL setup
 

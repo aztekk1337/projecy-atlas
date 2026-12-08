@@ -2,6 +2,7 @@
 
 import errno
 import json
+import math
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -29,7 +30,8 @@ def webhook_url(value):
 
 def retry_seconds(value, fallback=5):
     try:
-        return max(1., min(86400., float(value)))
+        seconds = float(value)
+        return max(1., seconds) if math.isfinite(seconds) else fallback
     except (TypeError, ValueError, OverflowError):
         return fallback
 
