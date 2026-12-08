@@ -59,7 +59,7 @@ def parse_markets(payload, asset, now):
                          observed=now.isoformat()))
     return sorted(rows,key=lambda x:x["close"])
 
-def kalshi_markets(asset):
+def kalshi_markets(asset, throttled=None):
     if asset not in SERIES:
         return [],"Unsupported asset."
     try:
@@ -83,6 +83,8 @@ def kalshi_markets(asset):
             cursor=next_cursor
         return [],"No current contract in the first three pages; discovery limited."
     except HTTPError as exc:
+        if exc.code == 429 and throttled is not None:
+            throttled(exc.headers.get("Retry-After") if exc.headers else None)
         return [],f"Kalshi feed unavailable: HTTP {exc.code}"+(" (rate limited)" if exc.code==429 else "")
     except Exception as exc:
         return [],"Kalshi feed unavailable: "+type(exc).__name__

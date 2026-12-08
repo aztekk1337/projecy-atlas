@@ -1,0 +1,6 @@
+.git
+.atlas/
+**/__pycache__/
+**/.env*
+.streamlit/secrets.toml
+test_*.py

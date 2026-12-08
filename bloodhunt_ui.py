@@ -34,7 +34,7 @@ def radar(active):
     @keyframes bhspin{to{transform:rotate(360deg)}}
     @media(prefers-reduced-motion:reduce){.bh-sweep{animation:none}}
     </style>"""
-    st.markdown(css+'<div class="bh-radar">'+('<div class="bh-sweep"></div>' if active else '')+'</div>',unsafe_allow_html=True)
+    st.html(css+'<div class="bh-radar">'+('<div class="bh-sweep"></div>' if active else '')+'</div>')
 
 def display_scan(state):
     t=state.get("telemetry")
@@ -123,7 +123,8 @@ def session_panel():
             seconds=int(remaining+.999)
             st.caption(f"Next {'paper' if auto else 'research'} scan in about {seconds//60}:{seconds%60:02d}")
             st.progress(min(1.0,max(0.0,1-remaining/INTERVAL)))
-    st.caption("Activity refreshes every 5 seconds while connected; scans run about every 3 minutes. Research scans may reuse cached market data. Closing the terminal stops session scans.")
+    with st.expander("DEX scan timing"):
+        st.caption("Session scans run about every 3 minutes while this terminal is open. Research may use cached DEX data.")
     display_scan(state)
     events=st.session_state.get("bloodhunt_scan_events",[])
     if events:
@@ -157,8 +158,9 @@ def scheduled_panel():
 
 def scanner():
     st.markdown("### 🦇 BLOODHUNT / DEX RADAR")
-    st.caption("New and trending pools · Solana / Ethereum / Base · not exclusively meme coins")
-    st.warning("PAPER ONLY. Screening is not a contract audit or rug-pull guarantee. No wallet or blockchain trades.")
+    st.caption("Solana · Ethereum · Base · Paper only")
+    with st.expander("DEX coverage and limitations"):
+        st.caption("New and trending pools. Screening does not audit contracts or rule out rug pulls.")
     if "bloodhunt" not in st.session_state:
         st.session_state.bloodhunt=fresh()
     st.caption("Independent $50 virtual account · $5 entry · two positions · assumed 0.5% fee and 2% slippage per side.")

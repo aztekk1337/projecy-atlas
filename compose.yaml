@@ -1,0 +1,20 @@
+services:
+  dashboard:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:?Configure durable PostgreSQL}
+      ATLAS_ORACLE_EXTERNAL_COLLECTOR: "true"
+      ATLAS_COINBASE_AUTHORIZED: ${ATLAS_COINBASE_AUTHORIZED:-false}
+      ATLAS_KALSHI_AUTHORIZED: ${ATLAS_KALSHI_AUTHORIZED:-false}
+      ATLAS_KALSHI_KEY_ID: ${ATLAS_KALSHI_KEY_ID:-}
+      ATLAS_KALSHI_PRIVATE_KEY: ${ATLAS_KALSHI_PRIVATE_KEY:-}
+  oracle-collector:
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "oracle_collector"]
+    environment:
+      ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:?Configure durable PostgreSQL}
+      ATLAS_COINBASE_AUTHORIZED: ${ATLAS_COINBASE_AUTHORIZED:?Enable after confirming market data rights}

@@ -14,17 +14,17 @@ SYMBOLS = ("SPY", "QQQ", "AAPL", "NVDA", "BTC-USD", "ETH-USD")
 START = 50.0
 LIMIT = 10.0
 
-st.set_page_config(page_title="Project Atlas | AZTEKK", page_icon="🦇", layout="wide")
+st.set_page_config(page_title="ATLAS LIVE — Crimson Protocol", page_icon="🦇", layout="wide")
 st.markdown("""<style>
 .stApp {background: radial-gradient(ellipse at 85% 12%, #400911 0%, transparent 38%), radial-gradient(ellipse at 5% 65%, #20040a 0%, transparent 42%), #070509; color:#f3e7e9;}
 .stApp::before {content:""; position:fixed; inset:0; pointer-events:none; opacity:.45; background-image:radial-gradient(1px 1px at 30px 40px,#fa405f 95%,transparent),radial-gradient(1px 1px at 110px 150px,#a33148 95%,transparent),radial-gradient(1px 1px at 180px 70px,#ffffff 95%,transparent);background-size:220px 190px;}
 .block-container {max-width:1080px;padding-top:2rem;padding-bottom:3rem;position:relative;}
 [data-testid="stHeader"] {background:transparent;}
-.atlas-hero {position:relative;overflow:hidden;border:1px solid #57212d;border-radius:5px;padding:32px 25px;background:linear-gradient(125deg,#210b14 0%,#0e080d 65%,#380812 100%);margin-bottom:18px;}
+.atlas-hero {position:relative;overflow:hidden;border:1px solid #57212d;border-radius:5px;padding:16px 18px;background:linear-gradient(125deg,#210b14 0%,#0e080d 65%,#380812 100%);margin-bottom:18px;}
 .atlas-orbit {position:absolute;width:190px;height:190px;right:-25px;top:-45px;border:1px solid #e0475577;border-radius:50%;box-shadow:0 0 0 22px #b720351b,0 0 0 42px #b7203510;pointer-events:none;}
 .atlas-orbit::after {content:"";position:absolute;inset:39px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffd0bd,#b81f34 35%,#460710 70%);box-shadow:0 0 30px #f7404666;}
 .atlas-kicker {color:#ff6279;letter-spacing:.22em;font-size:.72rem;font-weight:700;}
-.atlas-name {position:relative;font-size:clamp(2rem,6vw,3.8rem);font-weight:800;font-family:Georgia,serif;letter-spacing:.045em;line-height:1.05;text-shadow:0 0 24px #b7203555;margin:14px 0;color:#fff1ee;}
+.atlas-name {position:relative;font-size:clamp(2rem,6vw,3.8rem);font-weight:800;font-family:Georgia,serif;letter-spacing:.045em;line-height:1.05;text-shadow:0 0 24px #b7203555;margin:5px 0;color:#fff1ee;}
 .atlas-tag {position:relative;color:#d2a7af;font-size:.9rem;}
 .atlas-pilot {display:inline-block;margin-top:20px;padding:7px 12px;border:1px solid #8c3645;border-radius:6px;color:#ffd4d9;font-size:.75rem;letter-spacing:.12em;}
 .atlas-section {color:#ff8999;letter-spacing:.15em;font-size:.73rem;font-weight:700;margin:24px 0 9px;padding-top:12px;border-top:1px solid #57212d;}
@@ -34,7 +34,7 @@ st.markdown("""<style>
 .stButton button {border-radius:5px;border:1px solid #e44a60;background:#490d1c;color:#ffe5e9;font-weight:700;}
 .stButton button:hover {background:#77172c;color:white;border-color:#ff9ba9;}
 .stButton button:disabled {opacity:.48;}
-@media(max-width:600px){.atlas-hero{padding:24px 18px}.atlas-orbit{opacity:.45;right:-70px}.block-container{padding-top:1rem}}
+@media(max-width:600px){.atlas-hero{padding:13px 12px}.atlas-orbit{opacity:.45;right:-70px}.block-container{padding-top:1rem}}
 .atlas-hero::after {content:"";position:absolute;inset:7px;border:1px solid #9c273440;pointer-events:none;}
 .atlas-sigil {position:relative;display:flex;align-items:center;gap:8px;color:#f16a7f;font-size:.8rem;letter-spacing:.19em;margin-top:12px;}
 .atlas-bat {width:48px;height:24px;display:inline-block;vertical-align:middle;fill:#f16a7f;}
@@ -43,19 +43,15 @@ st.markdown("""<style>
 .stButton button:focus-visible {outline:2px solid #ffb0bb;outline-offset:3px;}
 .aztekk-watermark {position:fixed;right:18px;bottom:72px;z-index:9999;pointer-events:none;display:flex;align-items:center;gap:8px;background:#090509dc;border:1px solid #923044;border-radius:5px;padding:8px 12px;color:#ff8d9c;box-shadow:0 0 18px #b7203544; font:700 17px Georgia,serif;letter-spacing:.15em;text-shadow:0 0 12px #e52b48;}
 .aztekk-watermark svg {width:30px;height:16px;fill:#ed4760;}
-@media(max-width:600px){.aztekk-watermark{right:8px;bottom:calc(65px + env(safe-area-inset-bottom, 0px));font-size:10px;padding:4px 6px;gap:4px;opacity:.9}.aztekk-watermark svg{width:17px;height:10px}.atlas-hero{padding:17px 13px;margin-bottom:0}.atlas-name{font-size:clamp(1.65rem,7vw,2.5rem);margin:9px 0}.atlas-sigil{margin-top:8px}.atlas-pilot{margin-top:12px}.atlas-section{margin:12px 0 5px}.block-container{padding-top:2.5rem;padding-bottom:6rem}[data-testid="stVerticalBlock"]{gap:.65rem}}
+@media(max-width:600px){.aztekk-watermark{right:8px;bottom:calc(65px + env(safe-area-inset-bottom, 0px));font-size:10px;padding:4px 6px;gap:4px;opacity:.9}.aztekk-watermark svg{width:17px;height:10px}.atlas-hero{padding:11px 12px;margin-bottom:0}.atlas-name{font-size:clamp(1.65rem,7vw,2.5rem);margin:9px 0}.atlas-sigil{margin-top:8px}.atlas-pilot{margin-top:12px}.atlas-section{margin:12px 0 5px}.block-container{padding-top:2.5rem;padding-bottom:6rem}[data-testid="stVerticalBlock"]{gap:.65rem}}
 </style>""", unsafe_allow_html=True)
-st.markdown("""
-<div class="aztekk-watermark" aria-label="Aztekk logo"><svg viewBox="0 0 80 40" aria-hidden="true"><path d="M40 14L35 5L34 16C24 4 14 3 0 5C9 12 9 21 7 30C19 21 26 25 30 34L40 27L50 34C54 25 61 21 73 30C71 21 71 12 80 5C66 3 56 4 46 16L45 5Z"/></svg>AZTEKK</div>
+st.html("""
 <div class="atlas-hero">
-<div class="atlas-orbit"></div>
-<div class="atlas-kicker">✦ ATLAS SYSTEMS / CRIMSON PROTOCOL</div>
-<div class="atlas-name">PROJECT ATLAS</div>
-<div class="atlas-tag">Nocturnal Market Intelligence · Blood Moon Terminal</div>
-<div class="atlas-sigil"><svg class="atlas-bat" viewBox="0 0 80 40" aria-hidden="true"><path d="M40 14L35 5L34 16C24 4 14 3 0 5C9 12 9 21 7 30C19 21 26 25 30 34L40 27L50 34C54 25 61 21 73 30C71 21 71 12 80 5C66 3 56 4 46 16L45 5Z"/></svg> BLOOD MOON EDITION</div>
-<div class="atlas-pilot">COMMANDER / AZTEKK</div>
+<div class="atlas-orbit" aria-hidden="true"></div>
+<div class="atlas-kicker">AZTEKK · CRIMSON PROTOCOL</div>
+<h1 class="atlas-name">ATLAS LIVE</h1>
 </div>
-""", unsafe_allow_html=True)
+""")
 from atlas_seasons import seasonal_controls
 seasonal_controls()
 
@@ -69,7 +65,8 @@ from atlas_mobile import apply_mobile_styles
 apply_mobile_styles()
 module = st.radio("Command center", ["ATLAS", "BLOODHUNT", "ORACLE"],
                   horizontal=True, key="atlas_module", label_visibility="collapsed")
-st.caption("Switching modules pauses session scanners. GitHub schedules stay active.")
+with st.expander("Paper simulation & scanner settings"):
+    st.caption("Switching modules pauses session scanners. GitHub schedules stay active.")
 # Keep research preferences across module switches, but never silently re-arm orders.
 if module != "ATLAS":
     for key in ("atlas_watchlist", "atlas_ticker", "atlas_chart_range", "atlas_chart_style", "atlas_intraday"):
@@ -82,7 +79,7 @@ if module != "BLOODHUNT":
     st.session_state["bloodhunt_auto"] = False
     st.session_state.pop("bloodhunt_attempt", None)
 if module != "ORACLE":
-    for key in ("oracle_asset", "oracle_horizon", "oracle_demo"):
+    for key in ("oracle_asset", "oracle_demo"):
         if key in st.session_state:
             st.session_state[key] = st.session_state[key]
 
@@ -90,7 +87,7 @@ def section(label, title):
     st.markdown(f'<div class="atlas-section">{label}</div>', unsafe_allow_html=True)
     st.subheader(title)
 
-st.success("PAPER ONLY — no brokerage connection or live orders")
+st.caption("Paper simulation only")
 if module == "ATLAS":
     with st.expander("Simulation limitations"):
         st.warning("Completed daily reference prices, not real fills. Fees, slippage and corporate actions are not modeled.")
@@ -183,7 +180,8 @@ def terminal():
             st.progress(min(1.0, max(0.0, 1-remaining/60)))
         else:
             st.markdown("**IDLE / AUTO SCAN PAUSED**")
-    st.caption("Dashboard refreshes every 5 seconds while connected; daily-bar scans approximately every 60 seconds. Quotes are cached for 5 minutes; each symbol is evaluated at most once per daily bar.")
+    with st.expander("Session scan timing"):
+        st.caption("The panel refreshes every 5 seconds. Daily-bar scans run about once per minute and evaluate each symbol once per completed daily bar.")
     events = st.session_state.get("atlas_scan_events", [])
     if events:
         latest = events[0]
@@ -254,7 +252,8 @@ def terminal():
     else:
         st.write("No simulated trades yet.")
     st.download_button("Download session account backup", json.dumps(account,indent=2), "atlas_session.json","application/json")
-    st.caption("Session account may reset when you disconnect; the separate scheduled demo ledger below is persistent.")
+    with st.expander("About this account"):
+        st.caption("This session account may reset when you disconnect. The scheduled demo ledger is stored separately.")
     if st.checkbox("Confirm reset", disabled=auto) and st.button("Reset to $50", disabled=auto):
         st.session_state.atlas_account = fresh()
         st.session_state.atlas_notice = ""
@@ -285,10 +284,10 @@ def scheduled_panel():
             st.dataframe(pd.DataFrame(remote["history"]), hide_index=True)
     else:
         st.info("Scheduled ledger unavailable or not initialized.")
-    st.markdown("[View Atlas workflow runs](https://github.com/aztekk1337/projecy-atlas/actions/workflows/atlas-paper.yml)")
-    st.caption("Public ledger refreshes every 30 seconds (60-second cache). Scheduled scan: once daily; exact timing not guaranteed.")
-    st.caption("To pause unattended scans, disable the Atlas scheduled workflow in GitHub Actions. The session toggle only controls this browser's separate paper account.")
-    st.caption("AZTEKK // CRIMSON PROTOCOL · PAPER ONLY")
+    with st.expander("Scheduled scan settings"):
+        st.markdown("[View or pause Atlas workflow](https://github.com/aztekk1337/projecy-atlas/actions/workflows/atlas-paper.yml)")
+        st.caption("The public ledger refreshes every 30 seconds. The workflow is scheduled daily.")
+
 
 if module == "ATLAS":
     if st.checkbox("Open fast paper replay", key="atlas_replay_open"):
@@ -301,6 +300,8 @@ if module == "ATLAS":
 elif module == "BLOODHUNT":
     section("02 / BLOODHUNT", "On-chain intelligence")
     from bloodhunt_ui import scanner
+    from market_dashboard import market_context
+    market_context(st.session_state.get("oracle_asset", "BTC"))
     scanner()
 else:
     from oracle_ui import oracle_panel

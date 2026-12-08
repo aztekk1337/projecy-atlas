@@ -1,13 +1,6 @@
 """TradingView Lightweight Charts rendering with Oracle's own candle payload."""
 
-import json
-
 import pandas as pd
-
-from oracle_feed import ASSETS
-
-LIBRARY = "./app/static/tradingview/lightweight-charts-5.0.9.js"
-INTEGRITY = "sha384-6/iv/tWhS2LqjhNmDWcisQfhsuS0IqxtaOo1ZnA8dzgpK1sYsn8Al1icSvt0qirp"
 
 
 def chart_payload(candles, forecast, history=(), limit=180):
@@ -43,58 +36,3 @@ def chart_payload(candles, forecast, history=(), limit=180):
     if marker:
         markers.append(marker)
     return {"bars": bars, "marker": marker, "markers": sorted(markers, key=lambda item: item["time"])}
-
-
-def chart_html(candles, forecast, history=(), limit=180, asset=None):
-    payload = json.dumps(chart_payload(candles, forecast, history, limit), allow_nan=False)
-    product = json.dumps(f"{asset}-USD" if asset in ASSETS else None)
-    return f"""<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>
-body {{ margin:0; background:#100912; color:#efdeea; font:13px system-ui,sans-serif; }}
-#chart {{ height:350px; }}
-a {{ color:#e7b0c8; }}
-</style>
-<div id="ticker"></div>
-<div id="chart" aria-label="Coinbase USD candlesticks with Oracle forecast"></div>
-<div id="status" role="status" hidden></div>
-<a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
-TradingView Lightweight Charts™ · Copyright © 2025 TradingView, Inc.</a>
-<script src="{LIBRARY}" integrity="{INTEGRITY}" crossorigin="anonymous"></script>
-<script src="./app/static/oracle/ticker.js"></script>
-<script>
-const payload = {payload};
-try {{
-    const {{ createChart, CandlestickSeries, createSeriesMarkers }} = window.LightweightCharts;
-    const chart = createChart(document.getElementById('chart'), {{
-        autoSize: true,
-        layout: {{ background: {{color:'#100912'}}, textColor:'#efdeea', attributionLogo: true }},
-        grid: {{ vertLines: {{color:'#2c1828'}}, horzLines: {{color:'#2c1828'}} }},
-        timeScale: {{ timeVisible: true, secondsVisible: false }},
-    }});
-    const candles = chart.addSeries(CandlestickSeries, {{
-        upColor:'#57cbb3', downColor:'#e75f86',
-        wickUpColor:'#57cbb3', wickDownColor:'#e75f86', borderVisible:false,
-    }});
-    candles.setData(payload.bars);
-    if ({product} && window.attachOracleTicker) {{
-        window.attachOracleTicker({product}, document.getElementById('ticker'), candles);
-    }}
-    if (payload.markers.length) createSeriesMarkers(candles, payload.markers);
-    if (payload.bars.length > 180) {{
-        chart.timeScale().setVisibleLogicalRange({{
-            from: payload.bars.length - 180, to: payload.bars.length + 3,
-        }});
-    }} else {{
-        chart.timeScale().fitContent();
-    }}
-}} catch (error) {{
-    const status = document.getElementById('status');
-    document.getElementById('chart').hidden = true;
-    status.hidden = false;
-    status.textContent = 'TradingView chart could not load. The Oracle data and forecast are shown below.';
-}}
-</script>
-</html>"""

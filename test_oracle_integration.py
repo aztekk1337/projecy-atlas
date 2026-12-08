@@ -1,4 +1,3 @@
-import json
 import os
 import unittest
 from unittest.mock import Mock, patch
@@ -123,7 +122,7 @@ class OracleIntegrationTests(unittest.TestCase):
         now = pd.Timestamp.now(tz="UTC").floor("min")
         snapshot = Snapshot(candles(now), now)
         feed = Mock()
-        feed.snapshot.return_value = snapshot
+        feed.latest.return_value = snapshot
         model, _, _ = analyze(snapshot.candles, now)
         saved = {"issued_at": now, "target_at": now + 15 * MINUTE,
                  "probability_up": model["p_up"], "reference_usd": model["reference"],
@@ -148,27 +147,27 @@ class OracleIntegrationTests(unittest.TestCase):
              patch("urllib.request.urlopen", side_effect=OSError("offline")), \
              patch("oracle_prediction_ui.coinbase_feed", return_value=feed), \
              patch("oracle_prediction_ui.prediction_log", return_value=log), \
-             patch("oracle_prediction_ui.start_collector"):
+             patch("oracle_prediction_ui.start_collector"), \
+             patch("oracle_prediction_ui.start_sampler"), \
+             patch("oracle_prediction_ui.exchange_quote", return_value={
+                 "status": "Live", "price": 100., "event": None}), \
+             patch("oracle_prediction_ui.live_chart") as chart:
             app = AppTest.from_file("app.py", default_timeout=30).run()
             app.radio(key="atlas_module").set_value("ORACLE").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
-            self.assertTrue(any(m.label == "Reference UP probability" and m.value.endswith("%")
-                                for m in app.metric))
-            html = app.get("iframe")[0].proto.srcdoc
-            payload = json.loads(html.split("const payload = ", 1)[1].split(";\n", 1)[0])
-            self.assertIsNotNone(payload["marker"])
+            self.assertTrue(any("Confidence" in item.proto.body for item in app.get("html")))
+            self.assertIsNotNone(chart.call_args.args[2])
             log.save.assert_called_once()
             app.radio(key="oracle_performance_view").set_value("Performance & prediction log").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertTrue(any("ORACLE PERFORMANCE" in item.value for item in app.markdown))
             self.assertTrue(any("Confidence calibration" in item.value for item in app.markdown))
             self.assertTrue(any("Rolling performance" in item.value for item in app.markdown))
-            feed.snapshot.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
+            feed.latest.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
             app.run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
-            self.assertTrue(any("Feed interrupted" in warning.value for warning in app.warning))
-            self.assertTrue(any(m.label == "Reference UP probability" and m.value == "—"
-                                for m in app.metric))
+            self.assertTrue(any("Closed candles delayed" in warning.value for warning in app.warning))
+            self.assertIsNone(chart.call_args.args[2])
 
 
 class ForecastLogTests(unittest.TestCase):

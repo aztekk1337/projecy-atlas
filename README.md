@@ -1,6 +1,6 @@
-# Project Atlas | AZTEKK — Crimson Protocol
+# ATLAS LIVE — Crimson Protocol
 
-**Paper simulation only.** No broker, credentials, or live order execution.
+**Paper simulation only.** Exchange credentials are used for read-only Kalshi market data.
 
 ## Run
 Python 3.11+, then `python -m pip install -r requirements.txt` and `python -m streamlit run app.py`. Streamlit Community Cloud uses main / app.py after merge.
@@ -26,11 +26,11 @@ Larger winter particles, compact mobile header and watermark, collapsible simula
 ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switching modules pauses the previous browser-session scanner; re-arm explicitly when returning. Existing session balances and trading histories remain separate and retained for the connected session. Independent GitHub scheduled scans continue on their existing schedules. Oracle also offers a labeled demo with synthetic values.
 
 ### Mobile command center
-Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle keeps its two probability cards side-by-side. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
+Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle and Kalshi sit side by side in compact cards. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
 
 ## Oracle crypto research
 
-Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and XRP. TradingView Lightweight Charts renders those same candles and places the live 15-minute direction probability on the candle whose close seeded the forecast. Exchange timestamps are UTC. The chart streams Coinbase trade prices as they arrive. The chart and forecasts pick up completed candles when Coinbase publishes them, and the rolling model uses up to two days of history. The live price line reconnects automatically and uses its own connection status. The pinned chart library is served by Streamlit with the app.
+Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and XRP. TradingView Lightweight Charts renders those same candles and places the live 15-minute direction probability on the candle whose close seeded the forecast. Exchange timestamps are UTC. One Coinbase WebSocket per app process receives ticker, trades, Level 2 batch and heartbeat messages. The display samples it once per second. TradingView updates the existing price line, completed candles and prediction markers in place. Oracle still issues only after a completed candle is published. The model has no validated intrabar path. The pinned chart library is served by Streamlit with the app.
 
 The Coinbase feed defaults to disabled. After confirming that [Coinbase market-data terms](https://www.coinbase.com/legal/market_data) permit the intended use and deployment audience, set `ATLAS_COINBASE_AUTHORIZED = "true"` in Streamlit Secrets or `ATLAS_COINBASE_AUTHORIZED=true` in the server environment. Public candles require no API key. The app shares a cache per process and retries automatically with bounded backoff, honoring Coinbase rate-limit instructions. During a feed interruption the chart retains the last available candles and Oracle pauses new forecasts.
 
@@ -46,8 +46,14 @@ Configure `ATLAS_ORACLE_DATABASE_URL` with persistent PostgreSQL 14+ in Streamli
 
 With the database and authorized Coinbase feed configured, opening Oracle starts a collector for all four assets while that Streamlit process is running. For continuous collection while Streamlit sleeps or redeploys, run `python -m oracle_collector` in an always-on service with the same database URL and `ATLAS_COINBASE_AUTHORIZED=true`. Concurrent collectors reuse the first recorded prediction for each window. A collector outage can leave gaps in issuance. Historical windows are never inserted retroactively as live forecasts.
 
-### Kalshi contract radar
+### Authenticated Kalshi stream
 
-The separate Kalshi radar supports open 15-minute BTC, ETH, SOL and XRP contracts. Set `ATLAS_KALSHI_AUTHORIZED = "true"` in Streamlit Secrets or the corresponding server variable after confirming permitted use under the [Kalshi developer agreement](https://kalshi.com/developer-agreement). Kalshi official contract rules govern settlement. Oracle and the backtest use Coinbase reference prices.
+Set `ATLAS_KALSHI_AUTHORIZED="true"`, `ATLAS_KALSHI_KEY_ID` and `ATLAS_KALSHI_PRIVATE_KEY` in Streamlit Secrets or the server secret store. Use market-data-only permissions wherever the exchange account supports them. The private key is used server-side with Kalshi's [official WebSocket authentication](https://docs.kalshi.com/getting_started/quick_start_websockets). The app subscribes only to ticker, trade, order-book and market lifecycle channels. It discovers the nearest active 15-minute contract per asset, switches on expiry or lifecycle change, and requests a fresh book after reconnects or sequence gaps. Ask quotes are calculated as the complement of the opposite bid. Kalshi quotes reflect the contract and its settlement rules. Oracle forecasts Coinbase reference-price direction.
 
-Atlas still offers Yahoo Finance USD references and daily paper signals. BLOODHUNT continues to use its DEX feeds and independent session and scheduled simulation.
+The dashboard labels disconnected, delayed and stale quotes separately. Exchange-to-server latency uses source timestamps. Trade-to-chart latency also uses the browser clock, so clock skew affects it. Once-per-second rendering is a target while the page is active. BLOODHUNT shares the selected asset’s Coinbase reference context but keeps its own DEX feed, positions and scan schedule.
+
+## Hosting
+
+Streamlit Community Cloud can render the dashboard while awake. It is unsuitable as the sole collector because the app can sleep or restart. Use persistent PostgreSQL and run `python -m oracle_collector` on an always-on host, with `ATLAS_ORACLE_EXTERNAL_COLLECTOR=true` on Streamlit to avoid a second background collector. The frontend still records a prediction before displaying it when needed. Deployments with multiple frontend replicas open one market WebSocket per process.
+
+To host both services on a persistent machine, supply the variables above through the host's secret manager and run `docker compose up --build -d`. Compose binds the dashboard to localhost port 8501 for access through a TLS reverse proxy and restarts the independent collector when needed. The database is external to both containers. The collector needs only the Coinbase authorization flag and the database URL. Keep production credentials out of Git and the image.

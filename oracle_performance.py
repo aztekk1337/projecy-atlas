@@ -84,25 +84,26 @@ def render_performance(frame, failures, asset, now):
         selected = period(frame, now, WINDOWS[choice])
         metrics = comparison(selected)
         if not metrics.empty:
-            st.markdown("#### Oracle vs. baselines")
-            st.dataframe(metrics.style.format({"Accuracy": "{:.1%}", "Brier": "{:.4f}",
-                                              "Price MAE (USD)": "{:.6g}", "Price RMSE (USD)": "{:.6g}"}))
-            st.caption("All methods are scored on the same verified outcomes. Lower Brier and price error are better.")
-            scored = selected.loc[selected.actual_usd.notna()].copy()
-            st.markdown("#### Confidence calibration")
-            st.dataframe(calibration(scored), hide_index=True)
-            st.markdown("#### Rolling performance")
-            scored["Rolling accuracy"] = scored.status.eq("Correct").rolling(50, min_periods=1).mean()
-            scored["Rolling Brier"] = scored.probability_up.sub(scored.outcome_up).pow(2).rolling(
-                50, min_periods=1).mean()
-            st.line_chart(scored, x="issued_at", y=["Rolling accuracy", "Rolling Brier"])
-            st.caption("Last 50 verified forecasts. Adjacent forecast windows can overlap.")
-            versions = {version: {"Verified": len(group), **comparison(group).loc["Oracle"].to_dict()}
-                        for version, group in scored.groupby("model_version")}
-            st.markdown("#### Model versions")
-            st.dataframe(pd.DataFrame.from_dict(versions, orient="index").style.format(
-                {"Accuracy": "{:.1%}", "Brier": "{:.4f}",
-                 "Price MAE (USD)": "{:.6g}", "Price RMSE (USD)": "{:.6g}"}))
+            with st.expander("Advanced performance metrics"):
+                st.markdown("#### Oracle vs. baselines")
+                st.dataframe(metrics.style.format({"Accuracy": "{:.1%}", "Brier": "{:.4f}",
+                                                  "Price MAE (USD)": "{:.6g}", "Price RMSE (USD)": "{:.6g}"}))
+                st.caption("All methods are scored on the same verified outcomes. Lower Brier and price error are better.")
+                scored = selected.loc[selected.actual_usd.notna()].copy()
+                st.markdown("#### Confidence calibration")
+                st.dataframe(calibration(scored), hide_index=True)
+                st.markdown("#### Rolling performance")
+                scored["Rolling accuracy"] = scored.status.eq("Correct").rolling(50, min_periods=1).mean()
+                scored["Rolling Brier"] = scored.probability_up.sub(scored.outcome_up).pow(2).rolling(
+                    50, min_periods=1).mean()
+                st.line_chart(scored, x="issued_at", y=["Rolling accuracy", "Rolling Brier"])
+                st.caption("Last 50 verified forecasts. Adjacent forecast windows can overlap.")
+                versions = {version: {"Verified": len(group), **comparison(group).loc["Oracle"].to_dict()}
+                            for version, group in scored.groupby("model_version")}
+                st.markdown("#### Model versions")
+                st.dataframe(pd.DataFrame.from_dict(versions, orient="index").style.format(
+                    {"Accuracy": "{:.1%}", "Brier": "{:.4f}",
+                     "Price MAE (USD)": "{:.6g}", "Price RMSE (USD)": "{:.6g}"}))
         st.markdown("#### Prediction history")
         left, right = st.columns(2)
         status = left.selectbox("Status", ["All", "Correct", "Incorrect", "Pending", "Unverifiable"])
