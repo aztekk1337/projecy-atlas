@@ -27,7 +27,7 @@ def preview_chart():
     return fig
 
 def oracle_panel():
-    st.markdown("""<style>
+    st.html("""<style>
     .oracle-hero{position:relative;overflow:hidden;border:1px solid #794052;border-radius:6px;padding:22px 18px;background:radial-gradient(ellipse at 90% 15%,#44213d 0%,transparent 55%),linear-gradient(135deg,#220a16,#0e0812);margin-bottom:4px}
     .oracle-hero::after{content:"";position:absolute;inset:6px;border:1px solid #ad688233;pointer-events:none}
     .oracle-overline{position:relative;z-index:1;color:#e2a0bb;font-size:.69rem;letter-spacing:.19em;font-weight:700}
@@ -53,7 +53,7 @@ def oracle_panel():
     <div class="oracle-title">PROJECT ORACLE</div>
     <div class="oracle-sub">Cryptocurrency prediction intelligence · Event contract research</div>
     <div class="oracle-state">◈ DATA TERMINAL / RESEARCH MODEL V2</div>
-    </div>""",unsafe_allow_html=True)
+    </div>""")
     st.info("Research model active when sufficient fresh data is available. Kalshi outcome prediction, paper settlement and real orders are disabled.")
     a,b=st.columns(2)
     a.selectbox("Asset", ASSETS, key="oracle_asset")
@@ -64,10 +64,10 @@ def oracle_panel():
     st.markdown(f"**{asset} · {horizon}**")
     if demo:
         st.caption("Illustrative contract type.")
-        st.markdown("""<div class="oracle-probs">
+        st.html("""<div class="oracle-probs">
         <div class="oracle-prob"><small>DEMO YES PROBABILITY</small><strong style="color:#55d4af">64%</strong></div>
         <div class="oracle-prob"><small>DEMO NO PROBABILITY</small><strong style="color:#ff667c">36%</strong></div>
-        </div><div class="oracle-meter" aria-label="Example YES 64 percent, NO 36 percent"><i style="width:64%;background:#55d4af"></i><i style="width:36%;background:#e84d6b"></i></div>""",unsafe_allow_html=True)
+        </div><div class="oracle-meter" aria-label="Example YES 64 percent, NO 36 percent"><i style="width:64%;background:#55d4af"></i><i style="width:36%;background:#e84d6b"></i></div>""")
         a,b=st.columns(2)
         a.metric("Example market YES price","59¢")
         b.metric("Example expiration","08:42")
