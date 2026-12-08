@@ -60,7 +60,19 @@ def backtest(report, product):
                            f"oracle-{product}-backtest.csv", "text/csv")
 
 
-@st.fragment(run_every="10s")
+@st.cache_data(ttl=2, max_entries=24, show_spinner=False)
+def ledger_history(dsn, asset, full, _log):
+    if full:
+        return _log.history(asset), _log.failures(asset)
+    return _log.history(asset, utc_now() - 180 * MINUTE), []
+
+
+@st.cache_data(ttl=5, max_entries=24, show_spinner=False)
+def publish_snapshot(dsn, asset, observed, retry_at, _log, _snapshot, _analysis):
+    return collect(_log, asset, _snapshot, _analysis)
+
+
+@st.fragment(run_every="1s")
 def prediction_panel(asset):
     product = f"{asset}-USD"
     view = st.radio("Oracle view", ["Live chart", "Performance & prediction log"],
@@ -91,13 +103,13 @@ def prediction_panel(asset):
                 if snapshot.fresh(now) and not snapshot.error:
                     analysis = analyze_snapshot(snapshot.candles)
                 _, report, _ = analysis
-                model, problem = collect(log, asset, snapshot, analysis)
+                model, problem = publish_snapshot(dsn, asset, snapshot.observed, snapshot.retry_at,
+                                                  log, snapshot, analysis)
             if performance:
-                ledger_rows = log.history(asset)
-                failures = log.failures(asset)
+                ledger_rows, failures = ledger_history(dsn, asset, True, log)
                 history = [row for row in ledger_rows if row["issued_at"] >= now - HISTORY]
             else:
-                history = log.history(asset, now - 180 * MINUTE)
+                history, _ = ledger_history(dsn, asset, False, log)
         except (psycopg.Error, OSError):
             model, problem = None, "Oracle PostgreSQL ledger is unavailable. Issuance is paused."
     else:
@@ -108,8 +120,8 @@ def prediction_panel(asset):
     if snapshot is not None and not snapshot.candles.empty:
         frame = performance_frame(history)
         markers = frame.to_dict("records")
-        st.iframe(chart_html(snapshot.candles, model, markers, limit=2880 if performance else 180),
-                  height=380, alt=f"{product} candlestick chart and Oracle forecasts")
+        st.iframe(chart_html(snapshot.candles, model, markers, limit=2880 if performance else 180,
+                            asset=asset), height=400, alt=f"{product} candlestick chart and Oracle forecasts")
         st.caption(f"Latest displayed close · {snapshot.candles.index[-1] + MINUTE:%Y-%m-%d %H:%M} UTC")
     a, b = st.columns(2)
     a.metric("Reference UP probability", f"{model['p_up']:.1%}" if model else "—")

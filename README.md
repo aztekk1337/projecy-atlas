@@ -30,7 +30,7 @@ Shared responsive styles target phone widths up to 700 px, with three compact mo
 
 ## Oracle crypto research
 
-Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and XRP. TradingView Lightweight Charts renders those same candles and places the live 15-minute direction probability on the candle whose close seeded the forecast. Exchange timestamps are UTC. Candles close each minute and the rolling model uses up to two days of history. The pinned chart library is served by Streamlit with the app.
+Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and XRP. TradingView Lightweight Charts renders those same candles and places the live 15-minute direction probability on the candle whose close seeded the forecast. Exchange timestamps are UTC. The chart streams Coinbase trade prices as they arrive. The chart and forecasts pick up completed candles when Coinbase publishes them, and the rolling model uses up to two days of history. The live price line reconnects automatically and uses its own connection status. The pinned chart library is served by Streamlit with the app.
 
 The Coinbase feed defaults to disabled. After confirming that [Coinbase market-data terms](https://www.coinbase.com/legal/market_data) permit the intended use and deployment audience, set `ATLAS_COINBASE_AUTHORIZED = "true"` in Streamlit Secrets or `ATLAS_COINBASE_AUTHORIZED=true` in the server environment. Public candles require no API key. The app shares a cache per process and retries automatically with bounded backoff, honoring Coinbase rate-limit instructions. During a feed interruption the chart retains the last available candles and Oracle pauses new forecasts.
 

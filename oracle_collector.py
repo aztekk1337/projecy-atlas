@@ -60,11 +60,15 @@ def collect(log, asset, snapshot, analysis, now=None):
 
 def run_forever(log, feed):
     cache = {}
+    processed = {}
     while True:
         started = time.monotonic()
         for asset in ASSETS:
             try:
                 snapshot = feed.snapshot(asset)
+                revision = snapshot.observed, snapshot.retry_at, snapshot.error
+                if processed.get(asset) == revision:
+                    continue
                 now = utc_now()
                 if snapshot.fresh(now) and not snapshot.error:
                     anchor = snapshot.candles.index[-1]
@@ -74,9 +78,10 @@ def run_forever(log, feed):
                 else:
                     analysis = None, None, ""
                 collect(log, asset, snapshot, analysis)
+                processed[asset] = revision
             except (psycopg.Error, OSError, ValueError) as exc:
                 print(f"Oracle collector {asset}: {type(exc).__name__}", flush=True)
-        time.sleep(max(1, 15 - (time.monotonic() - started)))
+        time.sleep(max(0.25, 1 - (time.monotonic() - started)))
 
 
 def main():

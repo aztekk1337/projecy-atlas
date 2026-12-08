@@ -4,6 +4,8 @@ import json
 
 import pandas as pd
 
+from oracle_feed import ASSETS
+
 LIBRARY = "./app/static/tradingview/lightweight-charts-5.0.9.js"
 INTEGRITY = "sha384-6/iv/tWhS2LqjhNmDWcisQfhsuS0IqxtaOo1ZnA8dzgpK1sYsn8Al1icSvt0qirp"
 
@@ -43,8 +45,9 @@ def chart_payload(candles, forecast, history=(), limit=180):
     return {"bars": bars, "marker": marker, "markers": sorted(markers, key=lambda item: item["time"])}
 
 
-def chart_html(candles, forecast, history=(), limit=180):
+def chart_html(candles, forecast, history=(), limit=180, asset=None):
     payload = json.dumps(chart_payload(candles, forecast, history, limit), allow_nan=False)
+    product = json.dumps(f"{asset}-USD" if asset in ASSETS else None)
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -54,11 +57,13 @@ body {{ margin:0; background:#100912; color:#efdeea; font:13px system-ui,sans-se
 #chart {{ height:350px; }}
 a {{ color:#e7b0c8; }}
 </style>
+<div id="ticker"></div>
 <div id="chart" aria-label="Coinbase USD candlesticks with Oracle forecast"></div>
 <div id="status" role="status" hidden></div>
 <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
 TradingView Lightweight Charts™ · Copyright © 2025 TradingView, Inc.</a>
 <script src="{LIBRARY}" integrity="{INTEGRITY}" crossorigin="anonymous"></script>
+<script src="./app/static/oracle/ticker.js"></script>
 <script>
 const payload = {payload};
 try {{
@@ -74,6 +79,9 @@ try {{
         wickUpColor:'#57cbb3', wickDownColor:'#e75f86', borderVisible:false,
     }});
     candles.setData(payload.bars);
+    if ({product} && window.attachOracleTicker) {{
+        window.attachOracleTicker({product}, document.getElementById('ticker'), candles);
+    }}
     if (payload.markers.length) createSeriesMarkers(candles, payload.markers);
     if (payload.bars.length > 180) {{
         chart.timeScale().setVisibleLogicalRange({{

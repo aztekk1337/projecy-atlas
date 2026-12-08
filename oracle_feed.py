@@ -139,8 +139,11 @@ class CandleFeed:
         else:
             self.failures[asset] = 0
             completed = self.clock()
-            current = Snapshot(candles.loc[candles.index >= oldest], completed,
-                               retry_at=completed + pd.Timedelta(seconds=20))
+            latest_close = candles.index[-1] + MINUTE
+            next_close = latest_close + MINUTE
+            # Once the minute closes, retry briefly if the completed candle has not appeared.
+            retry = next_close if next_close > completed else completed + pd.Timedelta(seconds=2)
+            current = Snapshot(candles.loc[candles.index >= oldest], completed, retry_at=retry)
         self.snapshots[asset] = current
         return current
 

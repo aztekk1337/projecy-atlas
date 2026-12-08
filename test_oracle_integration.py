@@ -50,6 +50,21 @@ class CoinbaseFeedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_candles({}, self.now - MINUTE, self.now)
 
+    def test_refresh_at_candle_boundary_and_retry_publication_delay(self):
+        self.now += pd.Timedelta(seconds=55)
+        initial = self.feed.snapshot("BTC")
+        self.assertEqual(initial.retry_at, self.now.floor("min") + MINUTE)
+        self.now += pd.Timedelta(seconds=4)
+        self.assertIs(self.feed.snapshot("BTC"), initial)
+        self.now += pd.Timedelta(seconds=1)
+        self.fetch.side_effect = lambda asset, start, end: self.page(asset, start, end).iloc[:-1]
+        waiting = self.feed.snapshot("BTC")
+        self.assertEqual(waiting.retry_at, self.now + pd.Timedelta(seconds=2))
+        self.now += pd.Timedelta(seconds=2)
+        self.fetch.side_effect = self.page
+        closed = self.feed.snapshot("BTC")
+        self.assertEqual(closed.candles.index[-1] + MINUTE, self.now.floor("min"))
+
     def test_rate_limited_then_reconnects_without_losing_chart(self):
         first = self.feed.snapshot("BTC")
         self.assertTrue(first.fresh(self.now))
