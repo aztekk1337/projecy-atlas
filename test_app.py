@@ -73,6 +73,30 @@ class AppSmokeTest(unittest.TestCase):
             self.assertEqual(app.selectbox(key="oracle_asset").value,"ETH")
             self.assertFalse(app.toggle(key="oracle_demo").value)
 
+    def test_oracle_live_path_with_fixture(self):
+        import os
+        from datetime import datetime,timezone,timedelta
+        import math
+        from live_data import parse_markets
+        now=datetime.now(timezone.utc)
+        index=pd.date_range(end=pd.Timestamp(now).floor("min")-pd.Timedelta(minutes=1),periods=7200,freq="min")
+        history=pd.Series([100+.002*i+math.sin(i/11)+.2*math.sin(i/3) for i in range(len(index))],index=index)
+        fixture=dict(ticker="KXBTC15M-TEST",title="Fixture contract",status="active",
+                     open_time=(now-timedelta(minutes=1)).isoformat(),close_time=(now+timedelta(minutes=14)).isoformat(),
+                     yes_bid_dollars="0.40",yes_ask_dollars="0.60",no_bid_dollars="0.40",no_ask_dollars="0.60")
+        rows=parse_markets({"markets":[fixture]},"BTC",now)
+        with patch.dict(os.environ,{"ATLAS_KALSHI_AUTHORIZED":"true"}), patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("oracle_prediction_ui.snapshot",return_value=({"history":history},"")), patch("live_ui.market_snapshot",return_value=(rows,"")):
+            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertTrue(any(m.label=="YES ask" and m.value=="60.0¢" for m in app.metric))
+            self.assertTrue(any(m.label=="Reference UP probability" and m.value!="—" for m in app.metric))
+            app.button(key="oracle_record_once").click().run()
+            self.assertFalse(list(app.exception),[e.message for e in app.exception])
+            self.assertEqual(len(app.session_state["oracle_prediction_log"]),1)
+            app.run()
+            self.assertEqual(len(app.session_state["oracle_prediction_log"]),1)
+
     def test_bloodhunt_panel_renders(self):
         from bloodhunt_engine import fresh
         from test_bloodhunt import p
