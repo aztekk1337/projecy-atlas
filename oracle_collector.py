@@ -109,19 +109,29 @@ def main():
         raise SystemExit("Oracle could not initialize its prediction ledger.") from None
     feed = CandleFeed()
     webhook = os.environ.get("ATLAS_DISCORD_WEBHOOK_URL", "").strip()
+    from oracle_contract_service import archive_path, start_contract_worker
+    root = archive_path()
+    kalshi = None
+    if webhook or (root and os.environ.get("ATLAS_CFBENCHMARKS_AUTHORIZED", "").lower() == "true"):
+        from atlas_discord import kalshi_service
+        try:
+            kalshi = kalshi_service()
+        except (ValueError, TypeError):
+            print("Kalshi connection unavailable: signing credentials could not be loaded.", flush=True)
+    worker = None
+    try:
+        worker = start_contract_worker(kalshi, root)
+    except (OSError, ValueError):
+        print("Kalshi contract worker unavailable. Check CF entitlement and archive settings.", flush=True)
     if webhook:
-        from atlas_discord import Publisher, kalshi_service
+        from atlas_discord import Publisher
         directory = os.environ.get("ATLAS_DISCORD_STATE_DIR") or os.environ.get("ATLAS_ORACLE_DATA_DIR")
         if not directory:
             print("Discord notifications paused: a persistent state directory is required.", flush=True)
         else:
             try:
-                kalshi = kalshi_service()
-            except (ValueError, TypeError):
-                kalshi = None
-                print("Discord Kalshi alerts disabled: signing credentials could not be loaded.", flush=True)
-            try:
-                Publisher(directory, log, feed, webhook, kalshi).start()
+                Publisher(directory, log, feed, webhook, kalshi,
+                          contracts=worker.archive if worker else None).start()
             except (OSError, ValueError):
                 print("Discord notifications paused: check the webhook URL and state directory.", flush=True)
     run_forever(log, feed)

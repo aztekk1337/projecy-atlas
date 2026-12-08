@@ -49,9 +49,9 @@ def forecast_event(row, resolved=False):
             body += f"\nVerified close ${actual:,.6g} · absolute error ${abs(actual-row['predicted_usd']):,.6g}"
         body += f"\nResolved {utc(row['resolved_at']):%Y-%m-%d %H:%M:%S UTC}"
         event_id = f"result:{key}"
-        return event_id, embed(f"Oracle result · {label}", body, event_id, color, row["resolved_at"])
+        return event_id, embed(f"Oracle Coinbase research result · {label}", body, event_id, color, row["resolved_at"])
     event_id = f"prediction:{key}"
-    return event_id, embed("Official Oracle prediction", body, event_id, CRIMSON, row["recorded_at"])
+    return event_id, embed("Oracle · Coinbase direction research forecast", body, event_id, CRIMSON, row["recorded_at"])
 
 
 def accuracy_text(rows, now):
@@ -92,10 +92,11 @@ def kalshi_service():
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
+        self.contracts = contracts
         self.state = Journal(root / "discord-state.jsonl")
         self.outbox = Outbox(root, url)
         # The initial cursor is written before the collector starts issuing forecasts.
@@ -120,6 +121,28 @@ class Publisher:
                     self.outbox.queue(*forecast_event(row, resolved=True))
         # Replay a small overlap to cover rows committed while the read was in progress.
         self.state.put("cursor", {"at": max(cursor, now - timedelta(minutes=1))}, replace=True)
+
+    def publish_contracts(self):
+        if self.contracts is None:
+            return
+        outcomes = self.contracts.settled()
+        for forecast in self.contracts.forecasts.values():
+            key = forecast["id"]
+            result = outcomes.get(forecast["ticker"])
+            p = forecast["probability_yes"]
+            body = (f"**{forecast['ticker']}** · {forecast['checkpoint']}m checkpoint\n"
+                    f"Official target ${forecast['target']} · closes {forecast['close']}\n"
+                    f"YES {p:.1%} · NO {1-p:.1%} · {forecast['index']}\n"
+                    f"Issued {forecast['as_of']} · model `{forecast['model_version']}`")
+            self.notify("kalshi-prediction:" + key, "Oracle V2 · Kalshi contract prediction",
+                        body, CRIMSON, forecast["as_of"])
+            if result:
+                actual_yes = result["result"] == "yes"
+                correct = (p >= .5) == actual_yes
+                self.notify("kalshi-result:" + key,
+                            f"Oracle V2 · Official Kalshi {result['result'].upper()}",
+                            body + f"\nOfficial settlement index ${result['settlement_index']}",
+                            GREEN if correct else RED, result["settled_at"])
 
     def publish_report(self, now):
         day = now.date().isoformat()
@@ -204,6 +227,7 @@ class Publisher:
             try:
                 now = utc_now()
                 self.publish_forecasts(now)
+                self.publish_contracts()
                 self.publish_report(now)
                 self.market_alerts(now)
                 self.bloodhunt_alerts(now)

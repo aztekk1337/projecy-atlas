@@ -9,7 +9,7 @@ import streamlit as st
 
 from live_ui import server_opt_in
 from oracle_backtest import analyze
-from market_dashboard import contract_quote, exchange_quote, render_quotes
+from market_dashboard import exchange_quote, render_quotes
 from oracle_terminal import live_chart
 from oracle_collector import AUTHORIZATION, collect, run_forever, utc_now
 from oracle_feed import ASSETS, CandleFeed, HISTORY, MINUTE
@@ -136,8 +136,7 @@ def prediction_panel(asset):
             problem = "Waiting for fresh completed exchange candles."
 
     exchange = exchange_quote(asset)
-    kalshi = contract_quote(asset)
-    render_quotes(asset, model, exchange, kalshi, problem)
+    render_quotes(asset, model, exchange, problem)
     if snapshot is not None and not snapshot.candles.empty:
         frame = performance_frame(history)
         live_chart(asset, snapshot.candles, model, frame.to_dict("records"),

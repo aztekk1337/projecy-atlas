@@ -48,8 +48,8 @@ def oracle_panel():
     <div class="oracle-hero">
     <div class="oracle-seal" aria-hidden="true"></div>
     <div class="oracle-overline">CRIMSON PROTOCOL</div>
-    <div class="oracle-title">PROJECT ORACLE</div>
-    <div class="oracle-sub">15-minute crypto forecasts</div>
+    <div class="oracle-title">ORACLE V2</div>
+    <div class="oracle-sub">Contract-Aware Intelligence</div>
     </div>""")
     st.selectbox("Market", ASSETS, key="oracle_asset")
     with st.expander("Oracle information"):
@@ -77,4 +77,10 @@ def oracle_panel():
             from infrastructure_health import infrastructure_panel
             infrastructure_panel(asset)
         else:
-            prediction_panel(asset)
+            mode = st.radio("Forecast mode", ["Kalshi contract", "Coinbase direction research"],
+                            horizontal=True, key="oracle_forecast_mode")
+            if mode == "Kalshi contract":
+                from oracle_contract_ui import contract_panel
+                contract_panel(asset)
+            else:
+                prediction_panel(asset)
