@@ -1,8 +1,8 @@
 # ATLAS LIVE production activation
 
-## Database-free dashboard
+## Dashboard without a prediction ledger
 
-For a dashboard without PostgreSQL, leave `ATLAS_ORACLE_DATABASE_URL` unset or empty. Start Streamlit as usual, or use `docker compose up -d --build dashboard` on a Docker host. Fresh Coinbase-based forecasts are labeled **Unrecorded forecast** in the card and chart. Kalshi connectivity is configured independently. Prediction history, live performance reporting, the background collector, and backups require PostgreSQL.
+To display forecasts without recording them, leave both `ATLAS_ORACLE_DATABASE_URL` and `ATLAS_ORACLE_DATA_DIR` unset on Streamlit. With Compose, set `ATLAS_ORACLE_DATA_DIR=` and leave `ATLAS_ORACLE_DATABASE_URL` unset before starting the dashboard. Fresh Coinbase-based forecasts are labeled **Unrecorded forecast** in the card and chart. Kalshi connectivity is configured independently. Prediction history, live performance reporting, the background collector, and backups require PostgreSQL.
 
 ## PostgreSQL setup
 

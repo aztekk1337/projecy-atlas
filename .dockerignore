@@ -1,7 +1,7 @@
 *
 !*.py
 test_*.py
-!requirements.txt
+!requirements*.txt
 !.streamlit/
 !.streamlit/config.toml
 .streamlit/secrets.toml

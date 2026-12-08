@@ -9,10 +9,9 @@ import psycopg
 
 from oracle_backtest import analyze
 from oracle_feed import ASSETS, MINUTE, CandleFeed
-from oracle_log import ForecastLog
+from oracle_storage import open_ledger, settings
 
 AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
-DATABASE = "ATLAS_ORACLE_DATABASE_URL"
 
 
 def utc_now():
@@ -92,7 +91,7 @@ def run_forever(log, feed):
         if time.monotonic() - last_heartbeat >= 10:
             try:
                 log.heartbeat(worker_id, started_at, healthy)
-            except psycopg.Error as exc:
+            except (psycopg.Error, OSError, ValueError) as exc:
                 print(f"Oracle heartbeat: {type(exc).__name__}", flush=True)
             last_heartbeat = time.monotonic()
         time.sleep(max(0.25, 1 - (time.monotonic() - started)))
@@ -101,14 +100,31 @@ def run_forever(log, feed):
 def main():
     if os.environ.get(AUTHORIZATION, "").strip().lower() != "true":
         raise SystemExit(f"{AUTHORIZATION} must be enabled to run the collector.")
-    dsn = os.environ.get(DATABASE)
-    if not dsn:
-        raise SystemExit(f"Configure {DATABASE} to run the collector.")
+    config = settings()
+    if not config:
+        raise SystemExit("Configure ATLAS_ORACLE_DATA_DIR or ATLAS_ORACLE_DATABASE_URL.")
     try:
-        log = ForecastLog(dsn)
-    except psycopg.Error:
-        raise SystemExit("Oracle could not initialize its PostgreSQL ledger.") from None
-    run_forever(log, CandleFeed())
+        log = open_ledger(config)
+    except (psycopg.Error, OSError, ValueError):
+        raise SystemExit("Oracle could not initialize its prediction ledger.") from None
+    feed = CandleFeed()
+    webhook = os.environ.get("ATLAS_DISCORD_WEBHOOK_URL", "").strip()
+    if webhook:
+        from atlas_discord import Publisher, kalshi_service
+        directory = os.environ.get("ATLAS_DISCORD_STATE_DIR") or os.environ.get("ATLAS_ORACLE_DATA_DIR")
+        if not directory:
+            print("Discord notifications paused: a persistent state directory is required.", flush=True)
+        else:
+            try:
+                kalshi = kalshi_service()
+            except (ValueError, TypeError):
+                kalshi = None
+                print("Discord Kalshi alerts disabled: signing credentials could not be loaded.", flush=True)
+            try:
+                Publisher(directory, log, feed, webhook, kalshi).start()
+            except (OSError, ValueError):
+                print("Discord notifications paused: check the webhook URL and state directory.", flush=True)
+    run_forever(log, feed)
 
 
 if __name__ == "__main__":
