@@ -1,5 +1,9 @@
 # ATLAS LIVE production activation
 
+## Database-free dashboard
+
+For a dashboard without PostgreSQL, leave `ATLAS_ORACLE_DATABASE_URL` unset or empty. Start Streamlit as usual, or use `docker compose up -d --build dashboard` on a Docker host. Fresh Coinbase-based forecasts are labeled **Unrecorded forecast** in the card and chart. Kalshi connectivity is configured independently. Prediction history, live performance reporting, the background collector, and backups require PostgreSQL.
+
 ## PostgreSQL setup
 
 Use an existing dedicated PostgreSQL 14–17 database with durable storage. Match the backup client's major version to the server if using a newer PostgreSQL release. Use a TLS-verified connection for a remote database. For example, configure the credential through the host's secret manager with the PostgreSQL URI option `sslmode=verify-full` and the provider CA when required. Production initialization uses the owner connection. The app and backup services use separate, limited roles.
@@ -13,7 +17,7 @@ Use an existing dedicated PostgreSQL 14–17 database with durable storage. Matc
 
 Use an existing always-on Docker host with sufficient resources, or create an approved always-on worker through a hosting account. This repository does not create paid services.
 
-- On an existing host, inject the runtime secrets into the shell from the host's secret manager and run `docker compose up -d --build`. The two services restart automatically after host or process restarts. Oracle reconnects to the database on the next operation after a transient outage. The app listens on localhost and can sit behind an existing authenticated TLS reverse proxy.
+- On an existing host, inject the runtime secrets into the shell from the host's secret manager and run `docker compose --profile collector up -d --build`. The two services restart automatically after host or process restarts. Oracle reconnects to the database on the next operation after a transient outage. The app listens on localhost and can sit behind an existing authenticated TLS reverse proxy.
 - On an approved Render account, create a **Background Worker** and connect this repository and the intended release branch. Select the Docker runtime, `Dockerfile` at the repository root, and set Docker Command to `python -m oracle_collector`. Add the runtime database URL and Coinbase authorization flag as secret environment variables. Set `ATLAS_ORACLE_MANAGED_SCHEMA=true` and `ATLAS_ORACLE_WORKER_ID=render-collector`. Use an always-on plan approved by the account owner before creating the worker.
 - If the dashboard remains on Streamlit Community Cloud, set the same runtime database secret and `ATLAS_ORACLE_EXTERNAL_COLLECTOR=true` there. Streamlit can sleep. Keep the worker independent of the dashboard.
 
@@ -50,7 +54,7 @@ password=your-backup-role-password
 sslmode=verify-full
 ```
 
-2. Set `ATLAS_BACKUP_SERVICE_FILE` to that file and `ATLAS_BACKUP_DIRECTORY` to the private destination. Start `docker compose -f compose.yaml -f compose.backup.yaml up -d`. The backup service dumps at startup and every 24 hours by default, validates the archive, writes a SHA-256 checksum, and retains completed backups for 30 days. Failed backups retry after five minutes. Protect the directory as it contains the prediction database.
+2. Set `ATLAS_BACKUP_SERVICE_FILE` to that file and `ATLAS_BACKUP_DIRECTORY` to the private destination. Start `docker compose --profile collector -f compose.yaml -f compose.backup.yaml up -d`. The backup service dumps at startup and every 24 hours by default, validates the archive, writes a SHA-256 checksum, and retains completed backups for 30 days. Failed backups retry after five minutes. Protect the directory as it contains the prediction database.
 3. Restore to a fresh database before attempting recovery on production. In the backup folder, run `sha256sum -c atlas-oracle-<stamp>.sha256`, then `pg_restore --exit-on-error --no-owner --no-acl --dbname=service=atlas_restore atlas-oracle-<stamp>.dump` using an owner-only restore service entry. Verify forecasts and outcomes, reapply grants, and switch the runtime secret only after the restore is verified.
 
 ## Production latency

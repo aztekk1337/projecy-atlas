@@ -118,6 +118,35 @@ class OracleIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(report)
         self.assertIsNone(chart_payload(frame, stale)["marker"])
 
+    def test_database_free_forecast_is_visible_and_unrecorded(self):
+        now = pd.Timestamp.now(tz="UTC").floor("min")
+        feed = Mock()
+        feed.latest.return_value = Snapshot(candles(now), now)
+        with patch.dict("os.environ", {"ATLAS_COINBASE_AUTHORIZED": "true",
+                                       "ATLAS_ORACLE_DATABASE_URL": "",
+                                       "ATLAS_KALSHI_AUTHORIZED": "false"}), \
+             patch("market_data.quote", side_effect=sample_quote), \
+             patch("live_ui.snapshot", return_value=(None, "offline")), \
+             patch("urllib.request.urlopen", side_effect=OSError("offline")), \
+             patch("oracle_prediction_ui.coinbase_feed", return_value=feed), \
+             patch("oracle_prediction_ui.start_sampler"), \
+             patch("oracle_prediction_ui.exchange_quote", return_value={
+                 "status": "Live", "price": 100., "event": None}), \
+             patch("oracle_prediction_ui.prediction_log") as ledger, \
+             patch("oracle_prediction_ui.start_collector") as collector, \
+             patch("oracle_prediction_ui.live_chart") as chart:
+            app = AppTest.from_file("app.py", default_timeout=30).run()
+            app.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertFalse(list(app.exception))
+            self.assertTrue(any("Unrecorded forecast" in item.proto.body for item in app.get("html")))
+            self.assertFalse(chart.call_args.args[2]["recorded"])
+            ledger.assert_not_called()
+            collector.assert_not_called()
+            feed.latest.return_value = Snapshot(candles(now - 4 * MINUTE), now)
+            app.run()
+            self.assertFalse(list(app.exception))
+            self.assertIsNone(chart.call_args.args[2])
+
     def test_streamlit_live_oracle_and_outage(self):
         now = pd.Timestamp.now(tz="UTC").floor("min")
         snapshot = Snapshot(candles(now), now)
