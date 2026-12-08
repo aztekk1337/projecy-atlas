@@ -6,6 +6,7 @@ from datetime import timedelta
 from decimal import Decimal
 import json
 import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from cryptography.hazmat.primitives import serialization
@@ -56,8 +57,15 @@ def settlement(ticker, fetch=urlopen):
     if (not isinstance(ticker, str) or not ticker.isascii() or not ticker.replace("-", "").isalnum()
             or not ticker.startswith(tuple(f"{prefix}-" for prefix in SERIES.values()))):
         raise ValueError("Invalid Kalshi market ticker")
-    req = Request(MARKETS + ticker, headers={"Accept": "application/json", "User-Agent": "ATLAS Oracle V2"})
-    with fetch(req, timeout=6) as response:
+    headers = {"Accept": "application/json", "User-Agent": "ATLAS Oracle V2"}
+    try:
+        response = fetch(Request(MARKETS + ticker, headers=headers), timeout=6)
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        historical = MARKETS.replace("/v2/markets/", "/v2/historical/markets/")
+        response = fetch(Request(historical + ticker, headers=headers), timeout=6)
+    with response:
         row = json.loads(response.read(1_000_000)).get("market", {})
     result = row.get("result")
     settled = timestamp(row.get("settlement_ts"))

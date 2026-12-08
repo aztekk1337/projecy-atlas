@@ -122,35 +122,27 @@ class Publisher:
         # Replay a small overlap to cover rows committed while the read was in progress.
         self.state.put("cursor", {"at": max(cursor, now - timedelta(minutes=1))}, replace=True)
 
-    def publish_contracts(self, now):
+    def publish_contracts(self):
         if self.contracts is None:
             return
         outcomes = self.contracts.settled()
-        start = self.previous("contract-cursor")
-        if not start:
-            start = {"at": now - timedelta(minutes=1)}
-        since = utc(start["at"])
         for forecast in self.contracts.forecasts.values():
             key = forecast["id"]
             result = outcomes.get(forecast["ticker"])
-            if utc(forecast["as_of"]) < since and (not result or utc(result["settled_at"]) < since):
-                continue
             p = forecast["probability_yes"]
             body = (f"**{forecast['ticker']}** · {forecast['checkpoint']}m checkpoint\n"
                     f"Official target ${forecast['target']} · closes {forecast['close']}\n"
                     f"YES {p:.1%} · NO {1-p:.1%} · {forecast['index']}\n"
                     f"Issued {forecast['as_of']} · model `{forecast['model_version']}`")
-            if utc(forecast["as_of"]) >= since:
-                self.notify("kalshi-prediction:" + key, "Oracle V2 · Kalshi contract prediction",
-                            body, CRIMSON, forecast["as_of"])
-            if result and utc(result["settled_at"]) >= since:
+            self.notify("kalshi-prediction:" + key, "Oracle V2 · Kalshi contract prediction",
+                        body, CRIMSON, forecast["as_of"])
+            if result:
                 actual_yes = result["result"] == "yes"
                 correct = (p >= .5) == actual_yes
                 self.notify("kalshi-result:" + key,
                             f"Oracle V2 · Official Kalshi {result['result'].upper()}",
                             body + f"\nOfficial settlement index ${result['settlement_index']}",
                             GREEN if correct else RED, result["settled_at"])
-        self.state.put("contract-cursor", {"at": max(since, now - timedelta(minutes=1))}, replace=True)
 
     def publish_report(self, now):
         day = now.date().isoformat()
@@ -235,7 +227,7 @@ class Publisher:
             try:
                 now = utc_now()
                 self.publish_forecasts(now)
-                self.publish_contracts(now)
+                self.publish_contracts()
                 self.publish_report(now)
                 self.market_alerts(now)
                 self.bloodhunt_alerts(now)

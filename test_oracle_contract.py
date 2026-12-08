@@ -102,9 +102,8 @@ class ContractTests(TestCase):
             self.assertEqual(row["probability_yes"], .7)
             worker = Publisher(tmp, Mock(), Mock(), "https://discord.com/api/webhooks/123/example",
                                contracts=archive)
-            worker.state.put("contract-cursor", {"at": issued - timedelta(seconds=5)}, replace=True)
-            worker.publish_contracts(issued + timedelta(seconds=1))
-            worker.publish_contracts(issued + timedelta(seconds=2))
+            worker.publish_contracts()
+            worker.publish_contracts()
             self.assertEqual([event["id"] for event in worker.outbox.events.values()],
                              ["kalshi-prediction:" + key])
 
@@ -123,16 +122,15 @@ class ContractTests(TestCase):
                 key = archive.save_forecast(terms, issued, fields, Mock(version="fixture"), .7)
             worker = Publisher(tmp, Mock(), Mock(), "https://discord.com/api/webhooks/123/example",
                                contracts=archive)
-            worker.state.put("contract-cursor", {"at": issued - timedelta(seconds=5)}, replace=True)
-            worker.publish_contracts(issued + timedelta(seconds=1))
+            worker.publish_contracts()
             archive.resolve(terms.closes, lambda ticker: result)
             self.assertFalse(archive.settled())
             archive.resolve(done, lambda ticker: dict(result, settlement_index="49999"))
             self.assertFalse(archive.settled())
             archive.resolve(done, lambda ticker: result)
             self.assertEqual(archive.performance("BTC")[0]["Accuracy"], 1)
-            worker.publish_contracts(done + timedelta(seconds=1))
-            worker.publish_contracts(done + timedelta(seconds=2))
+            worker.publish_contracts()
+            worker.publish_contracts()
             self.assertEqual({event["id"] for event in worker.outbox.events.values()},
                              {"kalshi-prediction:" + key, "kalshi-result:" + key})
 
