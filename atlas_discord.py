@@ -1,0 +1,216 @@
+"""Crimson Intelligence Network publisher. Run with the always-on collector."""
+
+from datetime import timedelta
+import json
+import os
+from pathlib import Path
+from threading import Thread
+import time
+import psycopg
+from urllib.request import Request, urlopen
+
+from discord_delivery import Outbox
+from market_streams import KalshiStream
+from oracle_feed import ASSETS
+from oracle_jsonl import Journal, prediction_id, utc, utc_now
+
+CRIMSON = 0x9B193D
+GREEN = 0x25A878
+RED = 0xED4567
+GOLD = 0xCAA35D
+BLOODHUNT_LEDGER = "https://raw.githubusercontent.com/aztekk1337/projecy-atlas/bloodhunt-state/bloodhunt.json"
+
+
+def embed(title, description, event_id, color=CRIMSON, when=None):
+    result = {"title": title, "description": description[:3900], "color": color,
+              "footer": {"text": f"ATLAS DISCORD · Crimson Intelligence Network · {event_id}"[:2048]}}
+    if when is not None:
+        result["timestamp"] = utc(when).isoformat()
+    return result
+
+
+def forecast_event(row, resolved=False):
+    key = prediction_id(row["asset"], row["issued_at"], row["target_at"])
+    probability = row["probability_up"]
+    direction = "UP" if probability >= .5 else "NOT UP"
+    body = (f"**{row['asset']}-USD · {direction} · P(up) {probability:.1%}**\n"
+            f"Issued {utc(row['issued_at']):%Y-%m-%d %H:%M:%S UTC} · "
+            f"target {utc(row['target_at']):%Y-%m-%d %H:%M:%S UTC}\n"
+            f"Reference ${row['reference_usd']:,.6g} · forecast ${row['predicted_usd']:,.6g}\n"
+            f"Model `{row['model_version']}`\nCoinbase Exchange reference")
+    if resolved:
+        actual = row["actual_usd"]
+        if actual is None:
+            label, color = "Unverifiable", GOLD
+            body += "\nExact target close unavailable."
+        else:
+            correct = (probability >= .5) == (actual > row["reference_usd"])
+            label, color = ("Correct", GREEN) if correct else ("Incorrect", RED)
+            body += f"\nVerified close ${actual:,.6g} · absolute error ${abs(actual-row['predicted_usd']):,.6g}"
+        body += f"\nResolved {utc(row['resolved_at']):%Y-%m-%d %H:%M:%S UTC}"
+        event_id = f"result:{key}"
+        return event_id, embed(f"Oracle result · {label}", body, event_id, color, row["resolved_at"])
+    event_id = f"prediction:{key}"
+    return event_id, embed("Official Oracle prediction", body, event_id, CRIMSON, row["recorded_at"])
+
+
+def accuracy_text(rows, now):
+    lines = []
+    for label, days in (("Daily", 1), ("Weekly", 7), ("Lifetime", None)):
+        window = [row for row in rows if days is None
+                  or utc(row["issued_at"]) >= now - timedelta(days=days)]
+        scored = [row for row in window if row["actual_usd"] is not None]
+        correct = sum((row["probability_up"] >= .5) == (row["actual_usd"] > row["reference_usd"])
+                      for row in scored)
+        score = f"{correct / len(scored):.1%}" if scored else "—"
+        lines.append(f"**{label}** · {score} · {correct}/{len(scored)} verified · "
+                     f"{sum(row['resolved_at'] is None for row in window)} pending · "
+                     f"{sum(row['resolved_at'] is not None and row['actual_usd'] is None for row in window)} unverifiable")
+    return "\n".join(lines)
+
+
+def bloodhunt():
+    request = Request(BLOODHUNT_LEDGER, headers={"Cache-Control": "no-cache",
+                                                  "User-Agent": "ATLAS LIVE/1.0"})
+    with urlopen(request, timeout=5) as response:
+        state = json.loads(response.read(2_000_000))
+    telemetry = state.get("telemetry", {})
+    if not telemetry.get("at"):
+        return None
+    return {"at": utc(telemetry["at"]).isoformat(), "status": str(telemetry.get("status", "Unknown")),
+            "new_trades": int(telemetry.get("new_trades", 0)),
+            "decisions": [str(text)[:140] for text in telemetry.get("decisions", [])[:5]]}
+
+
+def kalshi_service():
+    if os.environ.get("ATLAS_KALSHI_AUTHORIZED", "").lower().strip() != "true":
+        return None
+    key, pem = os.environ.get("ATLAS_KALSHI_KEY_ID"), os.environ.get("ATLAS_KALSHI_PRIVATE_KEY")
+    if key and pem:
+        return KalshiStream(key, pem.replace("\\n", "\n")).start()
+    return None
+
+
+class Publisher:
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt):
+        root = Path(root)
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
+        self.state = Journal(root / "discord-state.jsonl")
+        self.outbox = Outbox(root, url)
+        # The initial cursor is written before the collector starts issuing forecasts.
+        self.state.put("cursor", {"at": utc_now() - timedelta(minutes=1)})
+        self.feed_streak = {}
+        self.next_bloodhunt = 0.
+
+    def previous(self, name):
+        with self.state.open():
+            return self.state.entries.get(name)
+
+    def notify(self, event_id, title, body, color, now):
+        self.outbox.queue(event_id, embed(title, body, event_id, color, now))
+
+    def publish_forecasts(self, now):
+        cursor = utc(self.previous("cursor")["at"])
+        for asset in ASSETS:
+            for row in self.ledger.changes(asset, cursor):
+                if cursor <= row["recorded_at"] < now:
+                    self.outbox.queue(*forecast_event(row))
+                if row["resolved_at"] and cursor <= row["resolved_at"] < now:
+                    self.outbox.queue(*forecast_event(row, resolved=True))
+        # Replay a small overlap to cover rows committed while the read was in progress.
+        self.state.put("cursor", {"at": max(cursor, now - timedelta(minutes=1))}, replace=True)
+
+    def publish_report(self, now):
+        day = now.date().isoformat()
+        if self.previous("report") == {"day": day}:
+            return
+        lines = [f"**{asset}**\n{accuracy_text(self.ledger.history(asset), now)}" for asset in ASSETS]
+        self.notify(f"accuracy:{day}", "Oracle accuracy · UTC digest", "\n\n".join(lines), CRIMSON, now)
+        self.state.put("report", {"day": day}, replace=True)
+
+    def feed_status(self, name, healthy, now):
+        if healthy is None:
+            return
+        key = "feed:" + name
+        previous = self.previous(key)
+        candidate, count = self.feed_streak.get(name, (healthy, 0))
+        count = count + 1 if candidate == healthy else 1
+        self.feed_streak[name] = healthy, count
+        if count < 2 or (previous and previous["healthy"] == healthy):
+            return
+        if previous and utc(previous["at"]) > now - timedelta(minutes=2):
+            return
+        if previous or not healthy:
+            label = "reconnected" if healthy else "disconnected or stale"
+            self.notify(f"{key}:{now:%Y%m%dT%H%M}:{healthy}", f"{name} · {label}",
+                        "Read-only market data connection.", GREEN if healthy else RED, now)
+        self.state.put(key, {"healthy": healthy, "at": now}, replace=True)
+
+    def market_alerts(self, now):
+        for asset in ASSETS:
+            snapshot = self.feed.latest(asset)
+            self.feed_status("Coinbase " + asset, not snapshot.error and snapshot.fresh(now)
+                             if snapshot is not None else None, now)
+            if self.kalshi is None:
+                continue
+            quote = self.kalshi.view(asset)
+            self.feed_status("Kalshi " + asset, quote["status"] in ("Live", "Delayed")
+                             if quote["status"] != "Connecting" else None, now)
+            market = quote.get("contract")
+            if quote["status"] != "Live" or not market:
+                continue
+            bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
+            if bid is None or ask is None or not 0 <= bid <= ask <= 1:
+                continue
+            ticker, mid = market["ticker"], (bid + ask) / 2
+            key = "kalshi:" + asset
+            previous = self.previous(key)
+            changed = previous is not None and previous["ticker"] != ticker
+            significant = previous and abs(mid - previous["mid"]) >= .10 - 1e-9
+            if changed or (significant and now - utc(previous["at"]) >= timedelta(minutes=5)):
+                event_id = f"kalshi:{ticker}:{'open' if changed else now.strftime('%Y%m%dT%H%M')}"
+                self.notify(event_id, "Kalshi contract rollover" if changed else "Kalshi market moved",
+                            f"**{asset} · {ticker}**\nYES bid {bid:.1%} · ask {ask:.1%} · midpoint {mid:.1%}\n"
+                            f"Closes {market['close']}\nKalshi market quotes", GOLD, now)
+            elif previous:
+                continue
+            self.state.put(key, {"ticker": ticker, "mid": mid, "at": now, "bid": bid, "ask": ask}, replace=True)
+
+    def bloodhunt_alerts(self, now):
+        if time.monotonic() < self.next_bloodhunt:
+            return
+        self.next_bloodhunt = time.monotonic() + 60
+        try:
+            latest = self.bloodhunt_feed()
+        except (OSError, ValueError, TypeError, AttributeError):
+            self.feed_status("BLOODHUNT scheduled feed", False, now)
+            return
+        if not latest:
+            return
+        active = now - utc(latest["at"]) <= timedelta(minutes=45) and latest["status"] != "FEED ERROR"
+        self.feed_status("BLOODHUNT scheduled feed", active, now)
+        previous = self.previous("bloodhunt")
+        if previous and utc(previous["at"]) >= utc(latest["at"]):
+            return
+        if active and latest["new_trades"] > 0:
+            body = f"{latest['new_trades']} simulated orders · {latest['at']}\n"
+            body += "\n".join(latest["decisions"])
+            self.notify("bloodhunt:" + latest["at"], "BLOODHUNT · paper scan", body, CRIMSON, now)
+        self.state.put("bloodhunt", latest, replace=True)
+
+    def run(self):
+        while True:
+            try:
+                now = utc_now()
+                self.publish_forecasts(now)
+                self.publish_report(now)
+                self.market_alerts(now)
+                self.bloodhunt_alerts(now)
+                self.outbox.flush()
+            except (psycopg.Error, OSError, ValueError, TypeError) as exc:
+                print(f"Atlas Discord publisher: {type(exc).__name__}", flush=True)
+            time.sleep(5)
+
+    def start(self):
+        Thread(target=self.run, name="atlas-discord", daemon=True).start()

@@ -7,7 +7,7 @@ import psycopg
 import streamlit as st
 
 from market_dashboard import contract_quote, exchange_quote, timing
-from oracle_prediction_ui import configured_database, prediction_log
+from oracle_prediction_ui import configured_storage, prediction_log
 
 
 def format_uptime(seconds):
@@ -32,16 +32,16 @@ def infrastructure_panel(asset):
     st.dataframe(pd.DataFrame(health_rows(asset)), hide_index=True)
     st.caption("Exchange event to server receipt. Up to 512 samples per venue and asset, "
                "since the current connection opened. P95 uses nearest rank.")
-    dsn = configured_database()
+    dsn = configured_storage()
     if not dsn:
-        st.info("Database · not configured")
+        st.info("Prediction storage · not configured")
         return
     try:
         workers, activity = prediction_log(dsn).health()
-    except (psycopg.Error, OSError):
-        st.warning("Database · unreachable or schema unavailable")
+    except (psycopg.Error, OSError, ValueError):
+        st.warning("Prediction storage · unavailable")
         return
-    st.success("Database · reachable")
+    st.success("Prediction storage · " + ("JSONL available" if dsn[0] == "jsonl" else "PostgreSQL reachable"))
     now = datetime.now(timezone.utc)
     summaries = []
     for worker in workers:

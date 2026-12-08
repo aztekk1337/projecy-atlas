@@ -9,7 +9,10 @@ services:
       retries: 3
     ports:
       - "127.0.0.1:8501:8501"
+    volumes:
+      - atlas-data:/var/lib/atlas
     environment:
+      ATLAS_ORACLE_DATA_DIR: ${ATLAS_ORACLE_DATA_DIR-/var/lib/atlas}
       ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:-}
       ATLAS_ORACLE_EXTERNAL_COLLECTOR: "true"
       ATLAS_ORACLE_MANAGED_SCHEMA: "true"
@@ -28,8 +31,32 @@ services:
       timeout: 15s
       start_period: 90s
       retries: 3
+    volumes:
+      - atlas-data:/var/lib/atlas
     environment:
+      ATLAS_ORACLE_DATA_DIR: ${ATLAS_ORACLE_DATA_DIR-/var/lib/atlas}
       ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:-}
       ATLAS_COINBASE_AUTHORIZED: ${ATLAS_COINBASE_AUTHORIZED:-false}
       ATLAS_ORACLE_MANAGED_SCHEMA: "true"
       ATLAS_ORACLE_WORKER_ID: compose-collector
+      ATLAS_DISCORD_WEBHOOK_URL: ${ATLAS_DISCORD_WEBHOOK_URL:-}
+      ATLAS_DISCORD_STATE_DIR: /var/lib/atlas
+      ATLAS_KALSHI_AUTHORIZED: ${ATLAS_KALSHI_AUTHORIZED:-false}
+      ATLAS_KALSHI_KEY_ID: ${ATLAS_KALSHI_KEY_ID:-}
+      ATLAS_KALSHI_PRIVATE_KEY: ${ATLAS_KALSHI_PRIVATE_KEY:-}
+  discord-bot:
+    profiles: ["discord-bot"]
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "atlas_discord_bot"]
+    volumes:
+      - atlas-data:/var/lib/atlas
+    environment:
+      ATLAS_ORACLE_DATA_DIR: ${ATLAS_ORACLE_DATA_DIR-/var/lib/atlas}
+      ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:-}
+      ATLAS_ORACLE_MANAGED_SCHEMA: "true"
+      ATLAS_DISCORD_STATE_DIR: /var/lib/atlas
+      ATLAS_DISCORD_BOT_TOKEN: ${ATLAS_DISCORD_BOT_TOKEN:-}
+      ATLAS_DISCORD_GUILD_ID: ${ATLAS_DISCORD_GUILD_ID:-}
+volumes:
+  atlas-data:

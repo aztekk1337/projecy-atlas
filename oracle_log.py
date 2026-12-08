@@ -165,6 +165,14 @@ class ForecastLog:
                     ORDER BY f.issued_at""", (asset, start, start),
             ).fetchall()
 
+    def changes(self, asset, since):
+        with self.connect() as db:
+            return db.execute(
+                f"""SELECT f.*, o.resolved_at, o.actual_usd, o.reason {JOIN}
+                    WHERE f.asset = %s AND (f.recorded_at >= %s OR o.resolved_at >= %s)
+                    ORDER BY f.issued_at""", (asset, since, since),
+            ).fetchall()
+
     def failures(self, asset, start=None):
         with self.connect() as db:
             return db.execute(

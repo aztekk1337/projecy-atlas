@@ -11,9 +11,9 @@ from live_ui import server_opt_in
 from oracle_backtest import analyze
 from market_dashboard import contract_quote, exchange_quote, render_quotes
 from oracle_terminal import live_chart
-from oracle_collector import AUTHORIZATION, DATABASE, collect, run_forever, utc_now
+from oracle_collector import AUTHORIZATION, collect, run_forever, utc_now
 from oracle_feed import ASSETS, CandleFeed, HISTORY, MINUTE
-from oracle_log import ForecastLog
+from oracle_storage import open_ledger, settings
 from oracle_performance import performance_frame, render_performance
 
 
@@ -28,8 +28,8 @@ def analyze_snapshot(candles):
 
 
 @st.cache_resource
-def prediction_log(dsn):
-    return ForecastLog(dsn, initialize=not server_opt_in("ATLAS_ORACLE_MANAGED_SCHEMA"))
+def prediction_log(config):
+    return open_ledger(config, initialize=not server_opt_in("ATLAS_ORACLE_MANAGED_SCHEMA"))
 
 
 @st.cache_resource
@@ -52,14 +52,17 @@ def start_collector(dsn, _log, _feed):
     return worker
 
 
-def configured_database():
-    dsn = os.environ.get(DATABASE)
-    if dsn is None:
-        try:
-            dsn = st.secrets.get(DATABASE)
-        except (FileNotFoundError, KeyError):
-            return None
-    return dsn if isinstance(dsn, str) and dsn.strip() else None
+def configured_storage():
+    def get(name):
+        value = os.environ.get(name)
+        if value is None:
+            try:
+                value = st.secrets.get(name)
+            except (FileNotFoundError, KeyError):
+                return None
+        return value if isinstance(value, str) else None
+
+    return settings(get)
 
 
 def backtest(report, product):
@@ -93,7 +96,7 @@ def prediction_panel(asset):
                     horizontal=True, key="oracle_performance_view")
     performance = view == "Performance & prediction log"
 
-    dsn = configured_database()
+    dsn = configured_storage()
     authorized = server_opt_in(AUTHORIZATION)
     feed = coinbase_feed() if authorized else None
     if feed is not None:
@@ -120,8 +123,8 @@ def prediction_panel(asset):
                 history = [row for row in ledger_rows if row["issued_at"] >= now - HISTORY]
             else:
                 history, _ = ledger_history(dsn, asset, False, log)
-        except (psycopg.Error, OSError):
-            model, problem = None, "Oracle PostgreSQL ledger is unavailable. Issuance is paused."
+        except (psycopg.Error, OSError, ValueError):
+            model, problem = None, "Oracle prediction ledger is unavailable. Issuance is paused."
     elif snapshot is not None:
         if snapshot.fresh(now) and not snapshot.error:
             candidate, report, problem = analyze_snapshot(snapshot.candles)
@@ -147,7 +150,7 @@ def prediction_panel(asset):
             if exchange.get("bid") is not None or exchange.get("ask") is not None:
                 st.write(f"Best bid {exchange.get('bid')} · best ask {exchange.get('ask')}")
     if performance and not dsn:
-        st.info("Prediction history and live performance reports are paused in database-free mode.")
+        st.info("Prediction history and live performance reports are paused until a prediction ledger is configured.")
         backtest(report, product)
     elif performance:
         st.caption("TradingView marks available historical candles by outcome. "
