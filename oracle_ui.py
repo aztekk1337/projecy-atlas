@@ -73,4 +73,8 @@ def oracle_panel():
         a.button("Paper YES", disabled=True, width="stretch")
         b.button("Paper NO", disabled=True, width="stretch")
     else:
-        prediction_panel(asset)
+        if st.toggle("Infrastructure health", key="oracle_infrastructure"):
+            from infrastructure_health import infrastructure_panel
+            infrastructure_panel(asset)
+        else:
+            prediction_panel(asset)

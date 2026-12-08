@@ -13,7 +13,7 @@ from websockets.exceptions import InvalidStatus
 from websockets.datastructures import Headers
 from websockets.http11 import Response
 
-from market_streams import CoinbaseStream, KalshiStream, RecoverStream, kalshi_headers, retry_delay
+from market_streams import CoinbaseStream, KalshiStream, RecoverStream, kalshi_headers, latency_summary, retry_delay
 
 
 def key_pem(key):
@@ -154,3 +154,9 @@ class MarketStreamTests(unittest.TestCase):
         finally:
             stream.stop.set()
             stream.worker.join(timeout=2)
+
+
+    def test_latency_stats_require_samples_and_use_nearest_rank_p95(self):
+        self.assertIsNone(latency_summary([])["p95_ms"])
+        sample = latency_summary(list(range(1, 21)))
+        self.assertEqual(sample, {"samples": 20, "median_ms": 10.5, "p95_ms": 19, "max_ms": 20})

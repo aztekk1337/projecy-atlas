@@ -29,7 +29,7 @@ def analyze_snapshot(candles):
 
 @st.cache_resource
 def prediction_log(dsn):
-    return ForecastLog(dsn)
+    return ForecastLog(dsn, initialize=not server_opt_in("ATLAS_ORACLE_MANAGED_SCHEMA"))
 
 
 @st.cache_resource
@@ -122,10 +122,15 @@ def prediction_panel(asset):
                 history, _ = ledger_history(dsn, asset, False, log)
         except (psycopg.Error, OSError):
             model, problem = None, "Oracle PostgreSQL ledger is unavailable. Issuance is paused."
-    elif authorized:
-        problem = "PostgreSQL is required to record live forecasts."
-        if snapshot is not None and snapshot.fresh(now) and not snapshot.error:
-            _, report, _ = analyze_snapshot(snapshot.candles)
+    elif snapshot is not None:
+        if snapshot.fresh(now) and not snapshot.error:
+            candidate, report, problem = analyze_snapshot(snapshot.candles)
+            if candidate is not None and snapshot.fresh(utc_now()):
+                model = dict(candidate, recorded=False)
+            elif candidate is not None:
+                problem = "Waiting for fresh completed exchange candles."
+        else:
+            problem = "Waiting for fresh completed exchange candles."
 
     exchange = exchange_quote(asset)
     kalshi = contract_quote(asset)
@@ -141,7 +146,10 @@ def prediction_panel(asset):
             st.caption(f"Coinbase order book · {exchange.get('book_status', 'Unavailable')}")
             if exchange.get("bid") is not None or exchange.get("ask") is not None:
                 st.write(f"Best bid {exchange.get('bid')} · best ask {exchange.get('ask')}")
-    if performance:
+    if performance and not dsn:
+        st.info("Prediction history and live performance reports are paused in database-free mode.")
+        backtest(report, product)
+    elif performance:
         st.caption("TradingView marks available historical candles by outcome. "
                    "Scroll back for earlier candles in the two-day feed window.")
         render_performance(performance_frame(ledger_rows), failures, asset, now)

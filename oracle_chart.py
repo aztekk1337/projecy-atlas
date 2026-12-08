@@ -15,11 +15,12 @@ def chart_payload(candles, forecast, history=(), limit=180):
         anchor = int((pd.Timestamp(forecast["at"]) - pd.Timedelta(minutes=1)).timestamp())
         if bars and bars[-1]["time"] == anchor:
             p = forecast["p_up"]
+            label = "Oracle" if forecast.get("recorded", True) else "Unrecorded"
             marker = {
                 "time": anchor, "position": "aboveBar",
                 "color": "#69dec2" if p >= 0.5 else "#ff819c",
                 "shape": "arrowUp" if p >= 0.5 else "arrowDown",
-                "text": f"Oracle · {p:.1%} UP · 15m",
+                "text": f"{label} · {p:.1%} UP · 15m",
             }
     bar_times = {bar["time"] for bar in bars}
     colors = {"Correct": "#69dec2", "Incorrect": "#ff819c", "Pending": "#e9bb80",

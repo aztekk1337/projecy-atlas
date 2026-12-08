@@ -1,5 +1,7 @@
 """Append-only PostgreSQL ledger for forecasts issued before their target time."""
 
+import os
+
 import psycopg
 from psycopg.rows import dict_row
 
@@ -36,6 +38,13 @@ CREATE TABLE IF NOT EXISTS oracle_collection_failures (
     reason TEXT NOT NULL,
     PRIMARY KEY (asset, minute_at, stage)
 );
+CREATE TABLE IF NOT EXISTS oracle_collector_health (
+    worker_id TEXT PRIMARY KEY,
+    started_at TIMESTAMPTZ NOT NULL,
+    heartbeat_at TIMESTAMPTZ NOT NULL,
+    successful_assets SMALLINT NOT NULL CHECK (successful_assets BETWEEN 0 AND 4),
+    CHECK (heartbeat_at >= started_at)
+);
 CREATE INDEX IF NOT EXISTS oracle_live_due ON oracle_live_forecasts (asset, target_at);
 CREATE OR REPLACE FUNCTION oracle_reject_ledger_mutation() RETURNS trigger
 LANGUAGE plpgsql AS $$
@@ -55,15 +64,52 @@ JOIN = """FROM oracle_live_forecasts f LEFT JOIN oracle_live_outcomes o
 
 
 class ForecastLog:
-    def __init__(self, dsn):
+    def __init__(self, dsn, initialize=None):
         self.dsn = dsn
+        if initialize is None:
+            initialize = os.environ.get("ATLAS_ORACLE_MANAGED_SCHEMA", "").lower() != "true"
+        if initialize:
+            with self.connect() as db:
+                db.execute("SELECT pg_advisory_xact_lock(538195429)")
+                db.execute(SCHEMA)
+
+    def heartbeat(self, worker_id, started_at, successful_assets):
         with self.connect() as db:
-            db.execute("SELECT pg_advisory_xact_lock(538195429)")
-            db.execute(SCHEMA)
+            db.execute(
+                """INSERT INTO oracle_collector_health
+                       (worker_id, started_at, heartbeat_at, successful_assets)
+                   VALUES (%s, %s, clock_timestamp(), %s)
+                   ON CONFLICT (worker_id) DO UPDATE SET started_at = EXCLUDED.started_at,
+                       heartbeat_at = EXCLUDED.heartbeat_at,
+                       successful_assets = EXCLUDED.successful_assets
+                   WHERE EXCLUDED.started_at >= oracle_collector_health.started_at""",
+                (worker_id, started_at, successful_assets),
+            )
+
+    def health(self):
+        with self.connect() as db:
+            workers = db.execute(
+                """SELECT worker_id, started_at, heartbeat_at, successful_assets
+                   FROM oracle_collector_health ORDER BY heartbeat_at DESC LIMIT 8"""
+            ).fetchall()
+            activity = db.execute(
+                """SELECT f.asset, max(f.recorded_at) AS last_prediction,
+                          max(o.resolved_at) AS last_resolution
+                   FROM oracle_live_forecasts f LEFT JOIN oracle_live_outcomes o
+                       USING (asset, issued_at, target_at)
+                   GROUP BY f.asset ORDER BY f.asset"""
+            ).fetchall()
+            return workers, activity
 
     def connect(self):
-        return psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row,
-                               options="-c statement_timeout=5000 -c timezone=UTC")
+        db = psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row, prepare_threshold=None)
+        try:
+            db.execute("SET LOCAL statement_timeout = '5s'")
+            db.execute("SET LOCAL TIME ZONE 'UTC'")
+        except BaseException:
+            db.close()
+            raise
+        return db
 
     def save(self, asset, model):
         values = (asset, model["at"], model["target"], model["version"], model["p_up"],
