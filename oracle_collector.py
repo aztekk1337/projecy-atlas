@@ -1,0 +1,101 @@
+"""Issue and verify Oracle forecasts from the shared Coinbase snapshot."""
+
+import os
+import time
+
+import pandas as pd
+import psycopg
+
+from oracle_backtest import analyze
+from oracle_feed import ASSETS, MINUTE, CandleFeed
+from oracle_log import ForecastLog
+
+AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
+DATABASE = "ATLAS_ORACLE_DATABASE_URL"
+
+
+def utc_now():
+    return pd.Timestamp.now(tz="UTC")
+
+
+def resolve_due(log, asset, candles, now):
+    outcomes = []
+    for row in log.due(asset, now):
+        target = pd.Timestamp(row["target_at"])
+        opened = target - MINUTE
+        if opened in candles.index:
+            actual, reason = float(candles.at[opened, "Close"]), None
+        elif target + 5 * MINUTE <= now:
+            actual, reason = None, "Exact target candle unavailable from Coinbase"
+        else:
+            continue
+        outcomes.append((asset, row["issued_at"], row["target_at"], now, actual, reason))
+    log.settle(outcomes)
+
+
+def collect(log, asset, snapshot, analysis, now=None):
+    now = utc_now() if now is None else now
+    if snapshot.error or not snapshot.fresh(now):
+        log.failure(asset, now.floor("min"), "Feed", snapshot.error or "Stale candle snapshot")
+        return None, "Forecast paused until the feed returns fresh candles."
+    resolve_due(log, asset, snapshot.candles, now)
+    model, _, reason = analysis
+    if model is None:
+        log.failure(asset, now.floor("min"), "Model", reason)
+        return None, reason
+    saved = log.save(asset, model)
+    if saved is None:
+        log.failure(asset, now.floor("min"), "Issuance", "Forecast window expired before recording")
+        return None, "Forecast window closed before recording."
+    # Replay the original issuance if another session or worker recorded it first.
+    return {
+        "at": saved["issued_at"].isoformat(),
+        "target": saved["target_at"].isoformat(),
+        "p_up": saved["probability_up"],
+        "reference": saved["reference_usd"],
+        "predicted_usd": saved["predicted_usd"],
+        "version": saved["model_version"],
+    }, ""
+
+
+def run_forever(log, feed):
+    cache = {}
+    processed = {}
+    while True:
+        started = time.monotonic()
+        for asset in ASSETS:
+            try:
+                snapshot = feed.snapshot(asset)
+                revision = snapshot.observed, snapshot.retry_at, snapshot.error
+                if processed.get(asset) == revision:
+                    continue
+                now = utc_now()
+                if snapshot.fresh(now) and not snapshot.error:
+                    anchor = snapshot.candles.index[-1]
+                    if asset not in cache or cache[asset][0] != anchor:
+                        cache[asset] = anchor, analyze(snapshot.candles, anchor + MINUTE)
+                    analysis = cache[asset][1]
+                else:
+                    analysis = None, None, ""
+                collect(log, asset, snapshot, analysis)
+                processed[asset] = revision
+            except (psycopg.Error, OSError, ValueError) as exc:
+                print(f"Oracle collector {asset}: {type(exc).__name__}", flush=True)
+        time.sleep(max(0.25, 1 - (time.monotonic() - started)))
+
+
+def main():
+    if os.environ.get(AUTHORIZATION, "").strip().lower() != "true":
+        raise SystemExit(f"{AUTHORIZATION} must be enabled to run the collector.")
+    dsn = os.environ.get(DATABASE)
+    if not dsn:
+        raise SystemExit(f"Configure {DATABASE} to run the collector.")
+    try:
+        log = ForecastLog(dsn)
+    except psycopg.Error:
+        raise SystemExit("Oracle could not initialize its PostgreSQL ledger.") from None
+    run_forever(log, CandleFeed())
+
+
+if __name__ == "__main__":
+    main()
