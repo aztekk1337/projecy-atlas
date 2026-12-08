@@ -1,6 +1,7 @@
-"""Oracle's synchronized candle chart, backtest and session observations."""
+"""Oracle's synchronized candle chart, backtest and recorded forecasts."""
 
 from datetime import datetime, timezone
+import sqlite3
 
 import pandas as pd
 import streamlit as st
@@ -9,7 +10,8 @@ from live_ui import server_opt_in
 from oracle_backtest import analyze
 from oracle_chart import chart_html
 from oracle_feed import CandleFeed, MINUTE
-from oracle_model import record, resolve, results
+from oracle_log import ForecastLog, configured_log_path
+from oracle_model import results
 
 AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
 
@@ -24,13 +26,44 @@ def analyze_snapshot(candles):
     return analyze(candles, candles.index[-1] + MINUTE)
 
 
+@st.cache_resource
+def prediction_log(path):
+    return ForecastLog(path)
+
+
+def show_progress(entries, product):
+    with st.expander("Prediction log", expanded=True):
+        if not entries:
+            st.caption("Record a forecast to start tracking Oracle’s live results.")
+            return
+        stats = results(entries)
+        a, b, c = st.columns(3)
+        a.metric("Recorded", len(entries))
+        b.metric("Resolved", stats["count"])
+        c.metric("Pending", sum(entry["status"] == "pending" for entry in entries))
+        a, b = st.columns(2)
+        a.metric("Observed accuracy", f"{stats['accuracy']:.1%}" if stats["count"] else "—")
+        b.metric("Observed Brier", f"{stats['brier']:.4f}" if stats["count"] else "—")
+        history = pd.DataFrame(entries)
+        resolved = history.loc[history.status.eq("resolved")].copy()
+        if len(resolved) >= 2:
+            resolved["Target UTC"] = pd.to_datetime(resolved.target, utc=True)
+            resolved["Accuracy"] = resolved.p_up.ge(.5).eq(resolved.outcome.eq(1)).expanding().mean()
+            resolved["Brier score"] = resolved.p_up.sub(resolved.outcome).pow(2).expanding().mean()
+            st.line_chart(resolved, x="Target UTC", y=["Accuracy", "Brier score"])
+            st.caption("Cumulative scores from resolved live forecasts. Lower Brier is better.")
+        st.dataframe(history.tail(100).iloc[::-1], hide_index=True)
+        st.download_button("Export prediction log CSV", history.to_csv(index=False),
+                           f"oracle-{product}-prediction-log.csv", "text/csv")
+
+
 @st.fragment(run_every="10s")
 def prediction_panel(asset):
     st.markdown("#### Oracle crypto chart")
     product = f"{asset}-USD"
     # Keep earlier Yahoo observations isolated from Coinbase reference outcomes.
     reference = f"Coinbase · {product}"
-    log = st.session_state.setdefault("oracle_prediction_log", [])
+    observations = None
     model, report = None, None
     if not server_opt_in(AUTHORIZATION):
         problem = "Coinbase Exchange feed disabled. Server-side data-use authorization is required."
@@ -46,7 +79,7 @@ def prediction_panel(asset):
         problem = "Waiting for completed candles."
         if not feed.candles.empty:
             if not feed.error and feed.fresh(now):
-                resolve(log, reference, feed.candles.Close, now)
+                observations = feed.candles.Close, now
             model, report, problem = analyze_snapshot(feed.candles)
             if not feed.fresh(now) or feed.error:
                 model, problem = None, "Forecast paused until the feed returns fresh candles."
@@ -62,13 +95,6 @@ def prediction_panel(asset):
     if model:
         st.caption(f"${model['reference']:,.6g} at {model['at']} · target {model['target']} · "
                    f"{report['candidate']}")
-        if auto and len(log) < 1000:
-            record(log, reference, model)
-        if st.button("Record this research forecast", disabled=auto or len(log) >= 1000):
-            if record(log, reference, model):
-                st.success("Research forecast recorded.")
-            else:
-                st.info("A recorded forecast already covers this interval.")
     else:
         st.info(problem)
     st.caption("Oracle estimates whether the Coinbase USD close rises over 15 minutes. "
@@ -83,18 +109,22 @@ def prediction_panel(asset):
             st.caption("Lower Brier is better. This rolling sample measures historical performance.")
             st.download_button("Export backtest CSV", report["observations"].to_csv(index=False),
                                f"oracle-{product}-backtest.csv", "text/csv")
-    selected_log = [entry for entry in log if entry["asset"] == reference]
-    if selected_log:
-        stats = results(selected_log)
-        with st.expander("Recorded forecasts"):
-            a, b = st.columns(2)
-            a.metric("Recorded forecasts", len(selected_log))
-            b.metric("Resolved references", stats["count"])
-            if stats["count"]:
-                st.write(f"Observed accuracy {stats['accuracy']:.1%} · Brier {stats['brier']:.3f}")
-            st.dataframe(pd.DataFrame(list(reversed(selected_log[-100:]))), hide_index=True)
-    if log:
-        st.download_button("Export session forecasts CSV", pd.DataFrame(log).to_csv(index=False),
-                           "oracle_research.csv", "text/csv")
-    if len(log) >= 1000:
-        st.warning("Session log is full. Export it before starting a new session.")
+    manual = bool(model) and st.button("Record this research forecast", disabled=auto)
+    try:
+        log = prediction_log(configured_log_path())
+        if observations is not None:
+            log.settle(reference, *observations)
+        if model and (auto or manual):
+            saved = log.save(reference, model)
+            if manual:
+                if saved:
+                    st.success("Research forecast recorded.")
+                else:
+                    st.info("A recorded forecast already covers this interval.")
+        entries = log.history(reference)
+    except (OSError, sqlite3.Error):
+        st.warning("Prediction log storage is unavailable. Refresh to retry.")
+    else:
+        show_progress(entries, product)
+    st.caption("The log is shared on this app instance. Automatic recording runs while the "
+               "selected asset is open and recording is enabled.")

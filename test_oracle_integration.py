@@ -1,4 +1,6 @@
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
@@ -10,6 +12,7 @@ from streamlit.testing.v1 import AppTest
 from oracle_backtest import analyze, features, training_samples, walk_forward
 from oracle_chart import chart_payload
 from oracle_feed import CandleFeed, HISTORY, MINUTE, Snapshot, parse_candles
+from oracle_log import ForecastLog
 from test_app import sample_quote
 
 
@@ -104,7 +107,9 @@ class OracleIntegrationTests(unittest.TestCase):
         snapshot = Snapshot(candles(now), now)
         feed = Mock()
         feed.snapshot.return_value = snapshot
-        with patch.dict("os.environ", {"ATLAS_COINBASE_AUTHORIZED": "true",
+        with TemporaryDirectory() as directory, \
+             patch.dict("os.environ", {"ATLAS_COINBASE_AUTHORIZED": "true",
+                                       "ATLAS_ORACLE_LOG_PATH": str(Path(directory) / "oracle.db"),
                                        "ATLAS_KALSHI_AUTHORIZED": "false"}), \
              patch("market_data.quote", side_effect=sample_quote), \
              patch("live_ui.snapshot", return_value=(None, "offline")), \
@@ -119,10 +124,37 @@ class OracleIntegrationTests(unittest.TestCase):
             payload = json.loads(html.split("const payload = ", 1)[1].split(";\n", 1)[0])
             self.assertIsNotNone(payload["marker"])
             next(b for b in app.button if b.label == "Record this research forecast").click().run()
-            self.assertEqual(len(app.session_state["oracle_prediction_log"]), 1)
+            persisted = ForecastLog(Path(directory) / "oracle.db")
+            self.assertEqual(len(persisted.history("Coinbase · BTC-USD")), 1)
+            reloaded = AppTest.from_file("app.py", default_timeout=30).run()
+            reloaded.radio(key="atlas_module").set_value("ORACLE").run()
+            self.assertFalse(list(reloaded.exception))
+            self.assertTrue(any(m.label == "Recorded" and m.value == "1" for m in reloaded.metric))
             feed.snapshot.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
             app.run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertTrue(any("Feed interrupted" in warning.value for warning in app.warning))
             self.assertTrue(any(m.label == "Reference UP probability" and m.value == "—"
                                 for m in app.metric))
+
+
+class ForecastLogTests(unittest.TestCase):
+    def test_persistent_forecast_deduplication_and_resolution(self):
+        now = pd.Timestamp("2026-12-01T13:00:00Z")
+        frame = candles(now)
+        model, _, _ = analyze(frame, now)
+        target = pd.Timestamp(model["target"])
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "oracle.db"
+            self.assertTrue(ForecastLog(path).save("BTC", model))
+            reopened = ForecastLog(path)
+            self.assertFalse(reopened.save("BTC", model))
+            earlier = dict(model, at=(now - MINUTE).isoformat())
+            self.assertFalse(reopened.save("BTC", earlier))
+            self.assertTrue(reopened.save("ETH", model))
+            close = pd.Series([model["reference"] + 2], index=[target - MINUTE])
+            reopened.settle("BTC", close, target)
+            row, = ForecastLog(path).history("BTC")
+            self.assertEqual((row["status"], row["outcome"], row["actual"]),
+                             ("resolved", 1, model["reference"] + 2))
+            self.assertEqual(reopened.history("ETH")[0]["status"], "pending")

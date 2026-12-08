@@ -34,7 +34,13 @@ Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and 
 
 The Coinbase feed defaults to disabled. After confirming that [Coinbase market-data terms](https://www.coinbase.com/legal/market_data) permit the intended use and deployment audience, set `ATLAS_COINBASE_AUTHORIZED = "true"` in Streamlit Secrets or `ATLAS_COINBASE_AUTHORIZED=true` in the server environment. Public candles require no API key. The app shares a cache per process and retries automatically with bounded backoff, honoring Coinbase rate-limit instructions. During a feed interruption the chart retains the last available candles and Oracle pauses new forecasts.
 
-Oracle chooses among the historical base rate, the previous momentum-regime method and two regularized logistic models using chronological validation. The later walk-forward backtest compares Brier score and directional accuracy on non-overlapping 15-minute outcomes. Each fit uses outcomes resolved by the forecast timestamp. Export the backtest observations and optional session forecasts as CSV. Predictive performance can vary by asset and period. Oracle forecasts the direction of the Coinbase reference close and uses exact-time reference prices to resolve logged observations.
+Oracle chooses among the historical base rate, the previous momentum-regime method and two regularized logistic models using chronological validation. The later walk-forward backtest compares Brier score and directional accuracy on non-overlapping 15-minute outcomes. Each fit uses outcomes resolved by the forecast timestamp. Export the backtest observations and recorded live forecasts as CSV. Predictive performance can vary by asset and period. Oracle forecasts the direction of the Coinbase reference close and uses exact-time reference prices to resolve logged observations.
+
+### Prediction log
+
+Open Oracle and record manually or enable automatic recording for the selected asset. The log tracks the forecast, model version, target timestamp, observed close, resolution status, cumulative accuracy and Brier score. Each asset has its own timeline and CSV export. Recording and resolution run while the selected asset is open. Oracle scores exact target candles only.
+
+The SQLite log is shared among visitors to the same app instance and survives browser refreshes. It uses `.atlas/oracle.sqlite3` by default. For persistence across redeployments, set `ATLAS_ORACLE_LOG_PATH` to a file on a persistent volume. Streamlit Community Cloud app storage is ephemeral, so export the CSV before a redeploy if you need to retain the history.
 
 ### Kalshi contract radar
 
