@@ -10,6 +10,12 @@ class LiveTests(unittest.TestCase):
         rows=parse_markets({"markets":[base,{**base,"ticker":"KXETH15M-TEST"},{**base,"close_time":now.isoformat()},{**base,"status":"closed"}]},"BTC",now)
         self.assertEqual(len(rows),1)
         self.assertEqual(rows[0]["mid"],.5)
+        enriched={**base,"last_price_dollars":"0.55","volume_fp":"12.50","open_interest_fp":"8","floor_strike":100}
+        row=parse_markets({"markets":[enriched]},"BTC",now)[0]
+        self.assertEqual(row["last"],.55)
+        self.assertEqual(row["volume"],12.5)
+        self.assertEqual(row["floor_strike"],100)
+        self.assertIsNone(rows[0]["last"])
         for bid,ask in [("0","1"),("0.8","0.2"),(None,"0.6")]:
             self.assertIsNone(parse_markets({"markets":[{**base,"yes_bid_dollars":bid,"yes_ask_dollars":ask}]},"BTC",now)[0]["mid"])
     def test_bad_values_and_offline(self):
@@ -19,3 +25,11 @@ class LiveTests(unittest.TestCase):
             rows,err=kalshi_markets("BTC")
             self.assertEqual(rows,[])
             self.assertIn("unavailable",err)
+
+    def test_authorization_fails_closed(self):
+        import os
+        from live_ui import kalshi_authorized
+        with patch.dict(os.environ,{"ATLAS_KALSHI_AUTHORIZED":"false"}):
+            self.assertFalse(kalshi_authorized())
+        with patch.dict(os.environ,{"ATLAS_KALSHI_AUTHORIZED":"true"}):
+            self.assertTrue(kalshi_authorized())

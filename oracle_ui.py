@@ -77,8 +77,8 @@ def oracle_panel():
         st.plotly_chart(preview_chart(),use_container_width=True,config={"displaylogo":False,"scrollZoom":False,"responsive":True})
         st.caption("Synthetic chart — not actual market data or projected prices.")
     else:
-        prediction_panel(asset,horizon)
         oracle_live(asset,horizon)
+        prediction_panel(asset,horizon)
     st.markdown("#### 02 / Simulation bay")
     a,b=st.columns(2)
     a.metric("Example virtual bankroll","$50.00" if demo else "—")
