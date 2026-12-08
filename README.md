@@ -28,6 +28,8 @@ ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switchin
 ### Mobile command center
 Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle and Kalshi sit side by side in compact cards. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
 
+See [Oracle V2 contract mode](infra/oracle-v2.md) for settlement alignment, historical validation, and Discord deployment.
+
 ## Oracle crypto research
 
 Oracle uses Coinbase Exchange public 1-minute USD candles for BTC, ETH, SOL and XRP. TradingView Lightweight Charts renders those same candles and places the live 15-minute direction probability on the candle whose close seeded the forecast. Exchange timestamps are UTC. One Coinbase WebSocket per app process receives ticker, trades, Level 2 batch and heartbeat messages. The display samples it once per second. TradingView updates the existing price line, completed candles and prediction markers in place. Oracle still issues only after a completed candle is published. The model has no validated intrabar path. The pinned chart library is served by Streamlit with the app.

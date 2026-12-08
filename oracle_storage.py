@@ -11,7 +11,7 @@ DATABASE = "ATLAS_ORACLE_DATABASE_URL"
 
 def settings(get=os.environ.get):
     # Preserve existing explicitly configured PostgreSQL deployments.
-    directory = (get(DATA_DIR) or "").strip()
+    directory = (get(DATA_DIR) or get("ATLAS_DISCORD_STATE_DIR") or "").strip()
     dsn = (get(DATABASE) or "").strip()
     if dsn:
         return "postgres", dsn

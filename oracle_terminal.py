@@ -28,3 +28,18 @@ def live_chart(asset, candles, model, markers, limit, quote):
     data.update(asset=asset, range=limit, price=quote.get("price"), status=quote["status"],
                 trade_time=event.get("source"), received=event.get("received"))
     chart_component(key="oracle_terminal_chart", data=data)
+
+
+def benchmark_chart(terms, ticks):
+    # These are published index points, represented as flat one-second bars.
+    bars = {}
+    for tick in ticks:
+        when, price = tick["source_ms"] // 1000, tick["price"]
+        bars[when] = {"time": when, "open": price, "high": price, "low": price, "close": price}
+    last = ticks[-1]
+    chart_component(key="oracle_kalshi_index_chart", data={
+        "asset": terms.index, "range": 180, "bars": list(bars.values()), "markers": [],
+        "price": last["price"], "status": "Live", "received": last["received"],
+        "trade_time": last["source_ms"] / 1000, "source_label": "Index",
+        "target": {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker},
+    })

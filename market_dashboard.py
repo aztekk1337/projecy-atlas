@@ -7,7 +7,7 @@ import time
 
 import streamlit as st
 
-from live_data import timestamp, probability
+from live_data import timestamp
 from live_ui import server_opt_in
 from market_streams import CoinbaseStream, KalshiStream
 
@@ -97,7 +97,7 @@ CARDS_CSS = """
 """
 
 
-def render_quotes(asset, model, exchange, kalshi, problem):
+def render_quotes(asset, model, exchange, problem):
     now = time.time()
     if model:
         p = model["p_up"]
@@ -114,44 +114,19 @@ def render_quotes(asset, model, exchange, kalshi, problem):
         forecast = f'<p>{escape(problem)}</p>'
     exchange_status = exchange["status"]
     price = exchange["price"] if exchange_status in ("Live", "Delayed") else None
-    contract = kalshi.get("contract") or {}
-    status = kalshi["status"]
-    show_prices = status in ("Live", "Delayed")
-    quotes = "".join(f'<div>{label}<strong>{cents(kalshi.get(field) if show_prices else None)}</strong></div>'
-                     for label, field in (("YES bid", "yes_bid"), ("YES ask", "yes_ask"),
-                                          ("NO bid", "no_bid"), ("NO ask", "no_ask")))
     st.html(f"""{CARDS_CSS}
 <div class="oracle-cards">
   <section class="oracle-card" aria-label="Oracle forecast">
-    <h3>ORACLE · {escape(asset)}-USD</h3>
+    <h3>COINBASE DIRECTION RESEARCH · {escape(asset)}-USD</h3>
     {forecast}
     <p><strong>{usd(price)}</strong> · Coinbase {escape(exchange_status.lower())}</p>
     <p>{escape(timing(exchange))}</p>
-  </section>
-  <section class="oracle-card" aria-label="Kalshi contract quotes">
-    <h3>KALSHI · {escape(status.upper())}</h3>
-    <p>{escape(contract.get("ticker", ""))} · {countdown(contract.get("close"), now)}</p>
-    <div class="oracle-quote">{quotes}</div>
-    <p>{escape(timing(kalshi))}</p>
   </section>
 </div>""")
     if model:
         with st.expander("Oracle forecast details"):
             st.write(f"Model {model['version']} · Reference {usd(model['reference'])}")
             st.caption("Direction of the Coinbase USD close 15 minutes after the reference close.")
-    if contract:
-        with st.expander("Kalshi contract details"):
-            st.write(contract["title"])
-            if contract.get("floor_strike") is not None:
-                st.write(f"Reported floor strike {usd(contract['floor_strike'])}")
-            trade = kalshi.get("trade")
-            if trade and status in ("Live", "Delayed"):
-                st.write(f"Most recent YES trade {cents(probability(trade['value'].get('yes_price_dollars')))}")
-            for key in ("rules", "secondary_rules"):
-                if contract.get(key):
-                    st.text(contract[key])
-            st.caption("Kalshi quotes apply to the exchange contract and its settlement rules.")
-            st.markdown("[Official Kalshi markets](https://kalshi.com/markets)")
 
 
 @st.fragment(run_every="1s")

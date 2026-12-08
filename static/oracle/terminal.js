@@ -74,6 +74,15 @@ function draw(state, data) {
             if (visible) state.chart.timeScale().setVisibleRange(visible);
         }
     }
+    const target = data.target;
+    const targetKey = target ? target.id + ":" + target.price : null;
+    if (targetKey !== state.targetKey) {
+        if (state.targetLine) state.series.removePriceLine(state.targetLine);
+        state.targetLine = target ? state.series.createPriceLine({
+            price: target.price, color: "#ff748f", title: target.title, lineWidth: 2,
+        }) : null;
+        state.targetKey = targetKey;
+    }
     const markers = JSON.stringify(data.markers);
     if (markers !== state.markers) {
         state.markerLayer.setMarkers(data.markers);
@@ -86,7 +95,7 @@ function draw(state, data) {
             state.latency.dataset.received = String(data.received);
             state.latency.dataset.elapsed = elapsed >= 0 && elapsed < 30000 ? String(elapsed) : "";
             state.latency.textContent = elapsed >= 0 && elapsed < 30000
-                ? `Trade to chart · ${Math.round(elapsed)} ms` : "";
+                ? `${data.source_label || "Trade"} to chart · ${Math.round(elapsed)} ms` : "";
         }
         if (state.priceLine) state.priceLine.applyOptions({price: data.price});
         else state.priceLine = state.series.createPriceLine({price: data.price, color: "#e8b486", title: "Live"});

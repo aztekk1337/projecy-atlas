@@ -456,5 +456,9 @@ class KalshiStream(MarketSocket):
             prices = {k: float(v) if v is not None and 0 <= v <= 1 else None
                       for k, v in (("yes_bid", yes_bid), ("yes_ask", yes_ask),
                                    ("no_bid", no_bid), ("no_ask", no_ask))}
+            raw_volume = decimal(quote["value"].get("volume_fp")) if quote else None
+            volume = ({"volume": float(raw_volume), "source": quote["source"]}
+                      if raw_volume is not None and raw_volume >= 0 and self.connected else None)
             return {"contract": dict(contract), "status": status, "event": observation,
+                    "volume_observation": volume,
                     "trade": self.trades.get(ticker), "error": self.error, **prices}
