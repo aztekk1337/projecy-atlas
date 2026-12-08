@@ -2,9 +2,9 @@
 import streamlit as st
 from live_ui import oracle_live
 from oracle_prediction_ui import prediction_panel
+from oracle_feed import ASSETS
 import plotly.graph_objects as go
 
-ASSETS = ("BTC", "ETH", "SOL", "XRP")
 HORIZONS = ("15 minutes", "1 hour", "Daily")
 # Fixed synthetic values, not crypto prices, live markets, or model outputs.
 DEMO_PATH = (100, 100.2, 99.9, 100.4, 100.1, 100.5, 100.3, 100.8,
@@ -52,20 +52,18 @@ def oracle_panel():
     <div class="oracle-overline">03 / AZTEKK SYSTEMS · DIVINATION PROTOCOL</div>
     <div class="oracle-title">PROJECT ORACLE</div>
     <div class="oracle-sub">Cryptocurrency prediction intelligence · Event contract research</div>
-    <div class="oracle-state">◈ DATA TERMINAL / RESEARCH MODEL V1</div>
+    <div class="oracle-state">◈ DATA TERMINAL / RESEARCH MODEL V2</div>
     </div>""",unsafe_allow_html=True)
     st.info("Research model active when sufficient fresh data is available. Kalshi outcome prediction, paper settlement and real orders are disabled.")
     a,b=st.columns(2)
     a.selectbox("Asset", ASSETS, key="oracle_asset")
     b.selectbox("Contract horizon preview", HORIZONS, key="oracle_horizon")
     demo=st.toggle("Show illustrative demo values",value=False,key="oracle_demo")
-    st.markdown("#### 01 / Contract radar")
     asset=st.session_state.oracle_asset
     horizon=st.session_state.oracle_horizon
     st.markdown(f"**{asset} · {horizon}**")
     if demo:
-        st.caption("Illustrative contract type; not a live contract.")
-    if demo:
+        st.caption("Illustrative contract type.")
         st.markdown("""<div class="oracle-probs">
         <div class="oracle-prob"><small>DEMO YES PROBABILITY</small><strong style="color:#55d4af">64%</strong></div>
         <div class="oracle-prob"><small>DEMO NO PROBABILITY</small><strong style="color:#ff667c">36%</strong></div>
@@ -76,26 +74,10 @@ def oracle_panel():
         st.caption("Fixed mock values; not a forecast, actual quote, or running countdown. All assets share the same design fixture.")
         st.plotly_chart(preview_chart(),use_container_width=True,config={"displaylogo":False,"scrollZoom":False,"responsive":True})
         st.caption("Synthetic chart — not actual market data or projected prices.")
+        st.metric("Example virtual bankroll", "$50.00")
+        a, b = st.columns(2)
+        a.button("Paper YES", disabled=True, width="stretch")
+        b.button("Paper NO", disabled=True, width="stretch")
     else:
+        prediction_panel(asset)
         oracle_live(asset,horizon)
-        prediction_panel(asset,horizon)
-    st.markdown("#### 02 / Simulation bay")
-    a,b=st.columns(2)
-    a.metric("Example virtual bankroll","$50.00" if demo else "—")
-    b.metric("Recorded predictions","0")
-    st.caption("No account or order engine is initialized. Controls are placeholders.")
-    a,b=st.columns(2)
-    a.button("Paper YES",disabled=True,use_container_width=True)
-    b.button("Paper NO",disabled=True,use_container_width=True)
-    st.markdown("#### 03 / Intelligence report")
-    a,b=st.columns(2)
-    a.metric("Prediction accuracy","—")
-    b.metric("Simulated P&L","—")
-    st.caption("No historical predictions or settled contracts.")
-    with st.expander("Engine readiness",expanded=True):
-        st.write("○ Kalshi market discovery — implemented; operator authorization required")
-        st.write("○ Crypto reference feed — implemented; provider availability varies")
-        st.write("○ Reference-direction research model — experimental; not Kalshi settlement prediction")
-        st.write("○ Paper execution & settlement — not implemented")
-        st.write("○ Chronological reference-price validation — implemented; contract calibration pending")
-    st.caption("ORACLE // AZTEKK · Phase 03: reference prediction research")

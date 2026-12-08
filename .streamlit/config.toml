@@ -5,3 +5,6 @@ backgroundColor = "#070509"
 secondaryBackgroundColor = "#1e1017"
 textColor = "#f3e7e9"
 font = "sans serif"
+
+[server]
+enableStaticServing = true
