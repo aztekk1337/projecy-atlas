@@ -64,6 +64,6 @@ def intraday(symbol):
         frame=frame.loc[frame.index.tz_convert("UTC")<=now]
         if frame.empty:
             return None,"No valid intraday bars."
-        return dict(price=float(frame.Close.iloc[-1]),at=frame.index[-1].tz_convert("UTC").isoformat(),observed=now.isoformat(),chart=frame.Close.tail(120)),""
+        return dict(price=float(frame.Close.iloc[-1]),at=frame.index[-1].tz_convert("UTC").isoformat(),observed=now.isoformat(),chart=frame.Close.tail(120),history=frame.Close),""
     except Exception as exc:
         return None,"Intraday feed unavailable: "+type(exc).__name__

@@ -1,6 +1,7 @@
-"""Read-only Oracle data and GUI preview. No model, settlement or execution."""
+"""Oracle read-only research predictions and market display; no contract settlement or execution."""
 import streamlit as st
 from live_ui import oracle_live
+from oracle_prediction_ui import prediction_panel
 import plotly.graph_objects as go
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP")
@@ -51,9 +52,9 @@ def oracle_panel():
     <div class="oracle-overline">03 / AZTEKK SYSTEMS · DIVINATION PROTOCOL</div>
     <div class="oracle-title">PROJECT ORACLE</div>
     <div class="oracle-sub">Cryptocurrency prediction intelligence · Event contract research</div>
-    <div class="oracle-state">◈ DATA TERMINAL / MODEL OFFLINE</div>
+    <div class="oracle-state">◈ DATA TERMINAL / RESEARCH MODEL V1</div>
     </div>""",unsafe_allow_html=True)
-    st.info("Read-only data terminal. Prediction model, paper settlement and real orders are disabled.")
+    st.info("Research model active when sufficient fresh data is available. Kalshi outcome prediction, paper settlement and real orders are disabled.")
     a,b=st.columns(2)
     a.selectbox("Asset", ASSETS, key="oracle_asset")
     b.selectbox("Contract horizon preview", HORIZONS, key="oracle_horizon")
@@ -76,10 +77,7 @@ def oracle_panel():
         st.plotly_chart(preview_chart(),use_container_width=True,config={"displaylogo":False,"scrollZoom":False,"responsive":True})
         st.caption("Synthetic chart — not actual market data or projected prices.")
     else:
-        a,b=st.columns(2)
-        a.metric("YES probability","—")
-        b.metric("NO probability","—")
-        st.caption("Oracle model not implemented. Reference data is not a model prediction.")
+        prediction_panel(asset,horizon)
         oracle_live(asset,horizon)
     st.markdown("#### 02 / Simulation bay")
     a,b=st.columns(2)
@@ -97,7 +95,7 @@ def oracle_panel():
     with st.expander("Engine readiness",expanded=True):
         st.write("○ Kalshi market discovery — implemented; operator authorization required")
         st.write("○ Crypto reference feed — implemented; provider availability varies")
-        st.write("○ Probability model — not implemented")
+        st.write("○ Reference-direction research model — experimental; not Kalshi settlement prediction")
         st.write("○ Paper execution & settlement — not implemented")
-        st.write("○ Backtesting & calibration — not implemented")
-    st.caption("ORACLE // AZTEKK · Phase 02: read-only data")
+        st.write("○ Chronological reference-price validation — implemented; contract calibration pending")
+    st.caption("ORACLE // AZTEKK · Phase 03: reference prediction research")
