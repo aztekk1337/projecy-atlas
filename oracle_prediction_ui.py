@@ -24,7 +24,7 @@ def analyze_snapshot(candles):
     return analyze(candles, candles.index[-1] + MINUTE)
 
 
-@st.fragment(run_every="10s")
+@st.fragment(run_every="1s")
 def prediction_panel(asset):
     st.markdown("#### Oracle crypto chart")
     product = f"{asset}-USD"
@@ -50,7 +50,7 @@ def prediction_panel(asset):
             model, report, problem = analyze_snapshot(feed.candles)
             if not feed.fresh(now) or feed.error:
                 model, problem = None, "Forecast paused until the feed returns fresh candles."
-            st.iframe(chart_html(feed.candles, model), height=380,
+            st.iframe(chart_html(feed.candles, model, asset=asset), height=400,
                       alt=f"{product} candlestick chart with Oracle forecast")
             latest = feed.candles.index[-1] + MINUTE
             st.caption(f"Latest displayed close · {latest:%Y-%m-%d %H:%M} UTC")

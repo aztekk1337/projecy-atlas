@@ -46,7 +46,7 @@ def server_opt_in(key):
 def quantity(value):
     return "—" if value is None else f"{value:,.2f}".rstrip("0").rstrip(".")
 
-@st.fragment(run_every="5s")
+@st.fragment(run_every="1s")
 def oracle_live(asset,horizon):
     st.markdown("#### Kalshi contract radar")
     if horizon!="15 minutes":
@@ -61,7 +61,7 @@ def oracle_live(asset,horizon):
         rows,error=market_snapshot(asset)
         now=datetime.now(timezone.utc)
         rows=[r for r in rows if timestamp(r["close"]) and timestamp(r["close"])>now]
-        st.caption("Source: Kalshi REST market data · "+SERIES[asset]+" · snapshots ~15s / display ~5s")
+        st.caption("Source: Kalshi REST market data · "+SERIES[asset]+" · snapshots ~15s / display ~1s")
         if error:
             st.warning("KALSHI / FEED ISSUE — "+error)
         elif not rows:
