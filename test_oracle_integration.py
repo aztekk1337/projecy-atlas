@@ -199,6 +199,20 @@ class ForecastLogTests(unittest.TestCase):
         self.assertIsNone(eth[0]["actual_usd"])
         self.assertIn("Exact target candle", eth[0]["reason"])
 
+    @unittest.skipUnless(os.environ.get("ATLAS_ORACLE_TEST_DATABASE_URL"), "PostgreSQL test database required")
+    def test_restarted_worker_heartbeat_wins_over_late_old_worker(self):
+        from datetime import datetime, timedelta, timezone
+        from uuid import uuid4
+        log = ForecastLog(os.environ["ATLAS_ORACLE_TEST_DATABASE_URL"])
+        worker_id = str(uuid4())
+        started = datetime.now(timezone.utc) - timedelta(seconds=5)
+        log.heartbeat(worker_id, started, 4)
+        log.heartbeat(worker_id, started - timedelta(seconds=10), 1)
+        workers, _ = log.health()
+        row = next(item for item in workers if item["worker_id"] == worker_id)
+        self.assertEqual(row["started_at"], started)
+        self.assertEqual(row["successful_assets"], 4)
+
     def test_verified_metrics_and_chart_markers(self):
         now = pd.Timestamp("2026-12-01T13:00:00Z")
         common = {"issued_at": now, "reference_usd": 100., "predicted_usd": 102.,

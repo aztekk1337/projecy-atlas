@@ -1,0 +1,19 @@
+services:
+  oracle-backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/atlas/oracle-backup.sh"]
+    environment:
+      PGSERVICE: atlas_backup
+      PGSERVICEFILE: /run/secrets/atlas_backup_service
+      PGCONNECT_TIMEOUT: "10"
+      ATLAS_BACKUP_INTERVAL_SECONDS: ${ATLAS_BACKUP_INTERVAL_SECONDS:-86400}
+      ATLAS_BACKUP_RETENTION_DAYS: ${ATLAS_BACKUP_RETENTION_DAYS:-30}
+    secrets:
+      - atlas_backup_service
+    volumes:
+      - ./infra/oracle-backup.sh:/opt/atlas/oracle-backup.sh:ro
+      - ${ATLAS_BACKUP_DIRECTORY:?Set a private, persistent backup directory}:/backups
+secrets:
+  atlas_backup_service:
+    file: ${ATLAS_BACKUP_SERVICE_FILE:?Set a private libpq service file path}

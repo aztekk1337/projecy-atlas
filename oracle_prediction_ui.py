@@ -29,7 +29,7 @@ def analyze_snapshot(candles):
 
 @st.cache_resource
 def prediction_log(dsn):
-    return ForecastLog(dsn)
+    return ForecastLog(dsn, initialize=not server_opt_in("ATLAS_ORACLE_MANAGED_SCHEMA"))
 
 
 @st.cache_resource

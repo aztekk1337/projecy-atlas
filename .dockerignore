@@ -1,6 +1,13 @@
-.git
-.atlas/
+*
+!*.py
+test_*.py
+!requirements.txt
+!.streamlit/
+!.streamlit/config.toml
+.streamlit/secrets.toml
+!static/
+!static/**
+!season_clock/
+!season_clock/**
 **/__pycache__/
 **/.env*
-.streamlit/secrets.toml
-test_*.py

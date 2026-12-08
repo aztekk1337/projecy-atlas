@@ -1,12 +1,15 @@
 """Read-only, shared Coinbase Exchange and authenticated Kalshi market streams."""
 
 import base64
+from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from email.utils import parsedate_to_datetime
 import json
+import math
 import random
+from statistics import median
 from threading import Event, RLock, Thread
 import time
 
@@ -105,6 +108,14 @@ def retry_delay(error):
     return 60 if error.response.status_code in (401, 403) else 0
 
 
+def latency_summary(samples):
+    if not samples:
+        return {"samples": 0, "median_ms": None, "p95_ms": None, "max_ms": None}
+    ordered = sorted(samples)
+    return {"samples": len(ordered), "median_ms": median(ordered),
+            "p95_ms": ordered[math.ceil(.95 * len(ordered)) - 1], "max_ms": ordered[-1]}
+
+
 class RecoverStream(Exception):
     """A subscription or sequence must be recovered from a fresh snapshot."""
 
@@ -116,6 +127,20 @@ class MarketSocket:
         self.connected = False
         self.error = ""
         self.worker = None
+        self.latencies = defaultdict(lambda: deque(maxlen=512))
+        self.last_source = {}
+
+    def record_latency(self, asset, message, received):
+        source = source_time(message)
+        if source is None or source <= self.last_source.get(asset, 0):
+            return
+        self.last_source[asset] = source
+        if 0 <= received - source <= 30:
+            self.latencies[asset].append((received - source) * 1000)
+
+    def latency(self, asset):
+        with self.lock:
+            return latency_summary(self.latencies.get(asset, ()))
 
     def start(self):
         with self.lock:
@@ -134,6 +159,8 @@ class MarketSocket:
                                ping_interval=10, ping_timeout=10, max_size=8_000_000) as socket:
                     with self.lock:
                         self.reset()
+                        self.latencies.clear()
+                        self.last_source.clear()
                         self.connected = True
                         self.error = ""
                     self.session(socket)
@@ -196,6 +223,8 @@ class CoinbaseStream(MarketSocket):
                 price, when = decimal(message.get("price")), source_time(message)
                 if price is None or price <= 0 or when is None:
                     return
+                if kind == "ticker":
+                    self.record_latency(product.split("-")[0], message, received)
                 destination = self.tickers if kind == "ticker" else self.trades
                 previous = destination.get(product)
                 if previous is None or when >= previous["source"]:
@@ -364,6 +393,9 @@ class KalshiStream(MarketSocket):
                 return
             if kind == "ticker":
                 self.tickers[ticker] = event(payload, payload, received)
+                asset = next((asset for asset, series in SERIES.items() if ticker.startswith(series + "-")), None)
+                if asset is not None:
+                    self.record_latency(asset, payload, received)
             elif kind == "trade":
                 self.trades[ticker] = event(payload, payload, received)
             elif kind in ("orderbook_snapshot", "orderbook_delta"):

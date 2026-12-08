@@ -83,6 +83,8 @@ function draw(state, data) {
         if (state.received !== data.received) {
             state.received = data.received;
             const elapsed = data.trade_time ? Date.now() - data.trade_time * 1000 : -1;
+            state.latency.dataset.received = String(data.received);
+            state.latency.dataset.elapsed = elapsed >= 0 && elapsed < 30000 ? String(elapsed) : "";
             state.latency.textContent = elapsed >= 0 && elapsed < 30000
                 ? `Trade to chart · ${Math.round(elapsed)} ms` : "";
         }
@@ -90,6 +92,8 @@ function draw(state, data) {
         else state.priceLine = state.series.createPriceLine({price: data.price, color: "#e8b486", title: "Live"});
     } else if (state.priceLine) {
         state.latency.textContent = "";
+        delete state.latency.dataset.received;
+        delete state.latency.dataset.elapsed;
         state.received = null;
         state.series.removePriceLine(state.priceLine);
         state.priceLine = null;

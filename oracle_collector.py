@@ -1,6 +1,7 @@
 """Issue and verify Oracle forecasts from the shared Coinbase snapshot."""
 
 import os
+import socket
 import time
 
 import pandas as pd
@@ -61,16 +62,22 @@ def collect(log, asset, snapshot, analysis, now=None):
 def run_forever(log, feed):
     cache = {}
     processed = {}
+    worker_id = os.environ.get("ATLAS_ORACLE_WORKER_ID") or socket.gethostname()
+    started_at = utc_now().to_pydatetime()
+    last_heartbeat = float("-inf")
     while True:
         started = time.monotonic()
+        healthy = 0
         for asset in ASSETS:
             try:
                 snapshot = feed.snapshot(asset)
                 revision = snapshot.observed, snapshot.retry_at, snapshot.error
-                if processed.get(asset) == revision:
-                    continue
                 now = utc_now()
-                if snapshot.fresh(now) and not snapshot.error:
+                fresh = snapshot.fresh(now) and not snapshot.error
+                if processed.get(asset) == revision:
+                    healthy += int(fresh)
+                    continue
+                if fresh:
                     anchor = snapshot.candles.index[-1]
                     if asset not in cache or cache[asset][0] != anchor:
                         cache[asset] = anchor, analyze(snapshot.candles, anchor + MINUTE)
@@ -79,8 +86,15 @@ def run_forever(log, feed):
                     analysis = None, None, ""
                 collect(log, asset, snapshot, analysis)
                 processed[asset] = revision
+                healthy += int(fresh)
             except (psycopg.Error, OSError, ValueError) as exc:
                 print(f"Oracle collector {asset}: {type(exc).__name__}", flush=True)
+        if time.monotonic() - last_heartbeat >= 10:
+            try:
+                log.heartbeat(worker_id, started_at, healthy)
+            except psycopg.Error as exc:
+                print(f"Oracle heartbeat: {type(exc).__name__}", flush=True)
+            last_heartbeat = time.monotonic()
         time.sleep(max(0.25, 1 - (time.monotonic() - started)))
 
 

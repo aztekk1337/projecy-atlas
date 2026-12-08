@@ -78,8 +78,11 @@ def render_performance(frame, failures, asset, now):
                          "Accuracy": stats.loc["Oracle", "Accuracy"] if not stats.empty else None,
                          "Brier": stats.loc["Oracle", "Brier"] if not stats.empty else None,
                          "Price MAE (USD)": stats.loc["Oracle", "Price MAE (USD)"] if not stats.empty else None})
-        st.dataframe(pd.DataFrame(rows), hide_index=True,
+        report = pd.DataFrame(rows).assign(Asset=asset, **{"As of UTC": now.isoformat()})
+        st.dataframe(report.drop(columns=["Asset", "As of UTC"]), hide_index=True,
                      column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+        st.download_button("Export period performance report", report.to_csv(index=False),
+                           f"oracle-{asset}-performance-summary.csv", "text/csv")
         choice = st.selectbox("Performance period", tuple(WINDOWS), index=1, key="oracle_perf_window")
         selected = period(frame, now, WINDOWS[choice])
         metrics = comparison(selected)

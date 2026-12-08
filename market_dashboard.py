@@ -34,7 +34,8 @@ def kalshi_connection(key_id, pem):
 
 def exchange_quote(asset):
     if server_opt_in("ATLAS_COINBASE_AUTHORIZED"):
-        return coinbase_connection().view(asset)
+        stream = coinbase_connection()
+        return {**stream.view(asset), "latency": stream.latency(asset)}
     return {"status": "Disabled", "price": None, "event": None}
 
 
@@ -45,7 +46,8 @@ def contract_quote(asset):
     if not key_id or not pem:
         return {"status": "Disconnected", "error": "Kalshi market data credentials are missing."}
     try:
-        return kalshi_connection(key_id, pem).view(asset)
+        stream = kalshi_connection(key_id, pem)
+        return {**stream.view(asset), "latency": stream.latency(asset)}
     except (ValueError, TypeError):
         return {"status": "Disconnected", "error": "Kalshi signing key could not be loaded."}
 
