@@ -5,7 +5,7 @@ import streamlit as st
 
 from live_data import kalshi_markets, timestamp
 from live_ui import server_opt_in
-from market_dashboard import contract_quote, countdown, setting, usd
+from market_dashboard import contract_quote, countdown, setting
 from oracle_contract_data import BenchmarkStream, official_terms
 from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
@@ -55,7 +55,7 @@ def contract_panel(asset):
     a, b, c = st.columns(3)
     a.metric("Contract countdown", countdown(market["close"], now.timestamp()))
     terms = official_terms(asset, market)
-    b.metric("Official price to beat", usd(float(terms.target)) if terms else "Unavailable")
+    b.metric("Official price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
     ticks, model, estimate, identity, archive = [], None, None, None, None
     problem = "Contract terms or settlement methodology unavailable."
     if terms and server_opt_in("ATLAS_CFBENCHMARKS_AUTHORIZED"):
@@ -71,7 +71,7 @@ def contract_panel(asset):
     if ticks:
         index = ticks[-1]["price"]
         c.metric("CF index − target", f"{index - float(terms.target):+,.6g} USD")
-        st.caption(f"CF Benchmarks {terms.index} · {usd(index)} · settlement uses the rounded final-minute average")
+        st.caption(f"CF Benchmarks {terms.index} · ${index:,.{terms.precision}f} · settlement uses the rounded final-minute average")
         root = archive_path(setting)
         if root:
             try:

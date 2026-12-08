@@ -45,6 +45,10 @@ class ContractTests(TestCase):
         self.assertEqual(terms.target, Decimal("50000.0"))
         self.assertIsNone(official_terms("BTC", dict(row, floor_strike=None, yes_sub_title="Target Price: $1")))
         self.assertIsNone(official_terms("ETH", row))
+        sol = dict(row, ticker="KXSOL15M-FIXTURE", floor_strike=60.314,
+                   rules=row["rules"].replace("BRTI", "SOLUSDRTI"),
+                   secondary_rules="Rounded to the nearest 4 decimal places.")
+        self.assertEqual(official_terms("SOL", sol).precision, 4)
         self.assertIsNone(official_terms("BTC", dict(row, rules="Some other contract")))
         self.assertIsNone(official_terms("BTC", dict(row, strike_type="greater")))
 

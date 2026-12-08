@@ -27,10 +27,12 @@ class Terms:
     closes: object
     target: Decimal
     index: str
+    precision: int
 
     def as_record(self):
         return {"asset": self.asset, "ticker": self.ticker, "open": self.opened.isoformat(),
-                "close": self.closes.isoformat(), "target": format(self.target.normalize(), "f"), "index": self.index}
+                "close": self.closes.isoformat(), "target": format(self.target.normalize(), "f"), "index": self.index,
+                "precision": self.precision}
 
 
 def official_terms(asset, market):
@@ -42,15 +44,16 @@ def official_terms(asset, market):
     target = decimal(market.get("floor_strike"))
     rules = market.get("rules", "").upper().replace("_", "")
     secondary = market.get("secondary_rules", "").lower()
+    precision = next((digits for digits in (2, 4) if f"nearest {digits} decimal places" in secondary), None)
     if (not isinstance(ticker, str) or not ticker.startswith(SERIES[asset] + "-")
             or not opened or not closes or closes - opened != timedelta(minutes=15)
             or opened.minute % 15 or opened.second or opened.microsecond
             or target is None or target <= 0 or market.get("strike_type") != "greater_or_equal"
             or "CF BENCHMARKS" not in rules or rules.count("SIMPLE AVERAGE OF THE SIXTY SECONDS") != 2
-            or "AT LEAST" not in rules or "nearest 2 decimal places" not in secondary
+            or "AT LEAST" not in rules or precision is None
             or not any(rules.count(identifier) >= 2 for identifier in RULE_IDS[asset])):
         return None
-    return Terms(asset, ticker, opened, closes, target, INDICES[asset])
+    return Terms(asset, ticker, opened, closes, target, INDICES[asset], precision)
 
 
 def settlement(ticker, fetch=urlopen):

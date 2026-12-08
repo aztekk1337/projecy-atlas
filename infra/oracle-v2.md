@@ -2,7 +2,7 @@
 
 Open **ORACLE → Kalshi contract** to see the active ticker, official opening and closing times, a shared countdown, the official target, and Kalshi YES/NO quotes. **Coinbase direction research** retains the 15-minute exchange-price forecast. Its probability answers a different question.
 
-Supported contracts compare the official two-decimal CF Benchmarks final-minute average with the opening target. Atlas uses the official Kalshi floor strike and finalized settlement values. The chart displays the authorized reference index with the contract target overlay. Stale or missing index and volume observations suppress estimates. A 15 percentage point gap between a validated estimate and the same contract’s live YES midpoint is flagged for review.
+Supported contracts compare the official CF Benchmarks final-minute average rounded as specified in that contract with the opening target. Atlas uses the official Kalshi floor strike and finalized settlement values. The chart displays the authorized reference index with the contract target overlay. Stale or missing index and volume observations suppress estimates. A 15 percentage point gap between a validated estimate and the same contract’s live YES midpoint is flagged for review.
 
 ## Deployment and Discord
 
