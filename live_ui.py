@@ -107,6 +107,4 @@ def oracle_live(asset,horizon):
                     st.text(r["secondary_rules"])
             st.caption("Closing time is not necessarily settlement time.")
     st.markdown("[Official Kalshi markets](https://kalshi.com/markets)")
-    st.markdown("#### Crypto reference chart")
-    show_reference(asset+"-USD")
-    st.caption("This chart is separate from the official settlement index. [Kalshi crypto settlement methodology](https://help.kalshi.com/en/articles/13823838-crypto-markets).")
+    st.caption("Kalshi contract rules determine settlement. [Crypto settlement methodology](https://help.kalshi.com/en/articles/13823838-crypto-markets).")

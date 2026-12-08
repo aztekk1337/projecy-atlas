@@ -2,6 +2,7 @@
 import streamlit as st
 from live_ui import oracle_live
 from oracle_prediction_ui import prediction_panel
+from oracle_chart import tradingview_panel
 import plotly.graph_objects as go
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP")
@@ -78,20 +79,21 @@ def oracle_panel():
         st.caption("Synthetic chart — not actual market data or projected prices.")
     else:
         oracle_live(asset,horizon)
+        tradingview_panel(asset)
         prediction_panel(asset,horizon)
     st.markdown("#### 02 / Simulation bay")
     a,b=st.columns(2)
     a.metric("Example virtual bankroll","$50.00" if demo else "—")
-    b.metric("Recorded predictions","0")
+    b.metric("Execution status","Disabled")
     st.caption("No account or order engine is initialized. Controls are placeholders.")
     a,b=st.columns(2)
     a.button("Paper YES",disabled=True,use_container_width=True)
     b.button("Paper NO",disabled=True,use_container_width=True)
     st.markdown("#### 03 / Intelligence report")
     a,b=st.columns(2)
-    a.metric("Prediction accuracy","—")
+    a.metric("Kalshi outcome accuracy","—")
     b.metric("Simulated P&L","—")
-    st.caption("No historical predictions or settled contracts.")
+    st.caption("No official contract outcomes or simulated trades. Reference forecast results appear in the research panel above.")
     with st.expander("Engine readiness",expanded=True):
         st.write("○ Kalshi market discovery — implemented; operator authorization required")
         st.write("○ Crypto reference feed — implemented; provider availability varies")

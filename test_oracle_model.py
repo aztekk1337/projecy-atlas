@@ -46,3 +46,24 @@ class OracleTests(unittest.TestCase):
         self.assertEqual(log[0]["status"],"missing reference")
     def test_prior(self):
         self.assertEqual(estimate([],"up"),(.5,0))
+
+    def test_flat_missing_and_short_data(self):
+        s=sample()
+        now=s.index[-1]+pd.Timedelta(minutes=1)
+        self.assertIsNone(forecast(s.tail(20),now)[0])
+        self.assertIsNone(forecast(s*0+100,now)[0])
+        self.assertIsNone(forecast(s.drop(s.index[-10]),now)[0])
+        self.assertIsNone(forecast(s.tz_localize(None),now)[0])
+    def test_many_forecasts_and_nonoverlap(self):
+        s=sample()
+        log=[]
+        for n in range(360,0,-15):
+            now=s.index[-n]+pd.Timedelta(minutes=1)
+            model,error=forecast(s,now)
+            self.assertEqual(error,"")
+            self.assertTrue(record(log,"BTC",model))
+            self.assertFalse(record(log,"BTC",model))
+        resolve(log,"BTC",s,s.index[-1]+pd.Timedelta(minutes=1))
+        self.assertEqual(len(log),24)
+        self.assertEqual(results(log)["count"],23)
+        self.assertTrue(0<=results(log)["brier"]<=1)

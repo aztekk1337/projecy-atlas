@@ -11,7 +11,7 @@ def prediction_panel(asset,horizon):
     if horizon!="15 minutes":
         st.info("The research model currently supports the 15-minute reference-price horizon only.")
         return
-    st.caption("Forecast: whether the USD reference close 15 minutes after the last completed minute is strictly higher. Not a Kalshi YES/NO estimate or settlement index.")
+    st.caption("Model input: existing Yahoo Finance minute history, separate from the display-only TradingView chart. Forecast: whether the reference close 15 minutes after the last completed minute is strictly higher. Not a Kalshi YES/NO estimate or settlement index.")
     auto=st.toggle("Automatically record research predictions",value=False,key="oracle_record_auto")
     log=st.session_state.setdefault("oracle_prediction_log",[])
     now=datetime.now(timezone.utc)
