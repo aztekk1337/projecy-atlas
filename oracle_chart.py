@@ -8,12 +8,12 @@ LIBRARY = "./app/static/tradingview/lightweight-charts-5.0.9.js"
 INTEGRITY = "sha384-6/iv/tWhS2LqjhNmDWcisQfhsuS0IqxtaOo1ZnA8dzgpK1sYsn8Al1icSvt0qirp"
 
 
-def chart_payload(candles, forecast):
+def chart_payload(candles, forecast, history=(), limit=180):
     # Feed timestamps identify the bar open; Oracle timestamps identify its close.
     bars = [
         {"time": int(at.timestamp()), "open": row.Open, "high": row.High,
          "low": row.Low, "close": row.Close}
-        for at, row in candles.tail(180).iterrows()
+        for at, row in candles.tail(limit).iterrows()
     ]
     marker = None
     if forecast:
@@ -26,11 +26,25 @@ def chart_payload(candles, forecast):
                 "shape": "arrowUp" if p >= 0.5 else "arrowDown",
                 "text": f"Oracle · {p:.1%} UP · 15m",
             }
-    return {"bars": bars, "marker": marker}
+    bar_times = {bar["time"] for bar in bars}
+    colors = {"Correct": "#69dec2", "Incorrect": "#ff819c", "Pending": "#e9bb80",
+              "Unverifiable": "#a79ca8"}
+    markers = []
+    for row in history:
+        at = int((pd.Timestamp(row["issued_at"]) - pd.Timedelta(minutes=1)).timestamp())
+        if at not in bar_times or (marker and at == marker["time"]):
+            continue
+        status = row["status"]
+        markers.append({"time": at, "position": "belowBar", "color": colors[status],
+                        "shape": "arrowUp" if row["probability_up"] >= .5 else "arrowDown",
+                        "text": f"{row['probability_up']:.0%} UP · {status}"})
+    if marker:
+        markers.append(marker)
+    return {"bars": bars, "marker": marker, "markers": sorted(markers, key=lambda item: item["time"])}
 
 
-def chart_html(candles, forecast):
-    payload = json.dumps(chart_payload(candles, forecast), allow_nan=False)
+def chart_html(candles, forecast, history=(), limit=180):
+    payload = json.dumps(chart_payload(candles, forecast, history, limit), allow_nan=False)
     return f"""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -60,8 +74,14 @@ try {{
         wickUpColor:'#57cbb3', wickDownColor:'#e75f86', borderVisible:false,
     }});
     candles.setData(payload.bars);
-    if (payload.marker) createSeriesMarkers(candles, [payload.marker]);
-    chart.timeScale().fitContent();
+    if (payload.markers.length) createSeriesMarkers(candles, payload.markers);
+    if (payload.bars.length > 180) {{
+        chart.timeScale().setVisibleLogicalRange({{
+            from: payload.bars.length - 180, to: payload.bars.length + 3,
+        }});
+    }} else {{
+        chart.timeScale().fitContent();
+    }}
 }} catch (error) {{
     const status = document.getElementById('status');
     document.getElementById('chart').hidden = true;

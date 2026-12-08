@@ -1,19 +1,18 @@
-"""Oracle's synchronized candle chart, backtest and recorded forecasts."""
+"""Oracle's synchronized chart, live performance ledger and separate backtest."""
 
-from datetime import datetime, timezone
-import sqlite3
+import os
+from threading import Thread
 
-import pandas as pd
+import psycopg
 import streamlit as st
 
 from live_ui import server_opt_in
 from oracle_backtest import analyze
 from oracle_chart import chart_html
-from oracle_feed import CandleFeed, MINUTE
-from oracle_log import ForecastLog, configured_log_path
-from oracle_model import results
-
-AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
+from oracle_collector import AUTHORIZATION, DATABASE, collect, run_forever, utc_now
+from oracle_feed import CandleFeed, HISTORY, MINUTE
+from oracle_log import ForecastLog
+from oracle_performance import performance_frame, render_performance
 
 
 @st.cache_resource
@@ -27,104 +26,102 @@ def analyze_snapshot(candles):
 
 
 @st.cache_resource
-def prediction_log(path):
-    return ForecastLog(path)
+def prediction_log(dsn):
+    return ForecastLog(dsn)
 
 
-def show_progress(entries, product):
-    with st.expander("Prediction log", expanded=True):
-        if not entries:
-            st.caption("Record a forecast to start tracking Oracle’s live results.")
-            return
-        stats = results(entries)
-        a, b, c = st.columns(3)
-        a.metric("Recorded", len(entries))
-        b.metric("Resolved", stats["count"])
-        c.metric("Pending", sum(entry["status"] == "pending" for entry in entries))
-        a, b = st.columns(2)
-        a.metric("Observed accuracy", f"{stats['accuracy']:.1%}" if stats["count"] else "—")
-        b.metric("Observed Brier", f"{stats['brier']:.4f}" if stats["count"] else "—")
-        history = pd.DataFrame(entries)
-        resolved = history.loc[history.status.eq("resolved")].copy()
-        if len(resolved) >= 2:
-            resolved["Target UTC"] = pd.to_datetime(resolved.target, utc=True)
-            resolved["Accuracy"] = resolved.p_up.ge(.5).eq(resolved.outcome.eq(1)).expanding().mean()
-            resolved["Brier score"] = resolved.p_up.sub(resolved.outcome).pow(2).expanding().mean()
-            st.line_chart(resolved, x="Target UTC", y=["Accuracy", "Brier score"])
-            st.caption("Cumulative scores from resolved live forecasts. Lower Brier is better.")
-        st.dataframe(history.tail(100).iloc[::-1], hide_index=True)
-        st.download_button("Export prediction log CSV", history.to_csv(index=False),
-                           f"oracle-{product}-prediction-log.csv", "text/csv")
+@st.cache_resource
+def start_collector(dsn, _log, _feed):
+    worker = Thread(target=run_forever, args=(_log, _feed), daemon=True,
+                    name="oracle-collector")
+    worker.start()
+    return worker
+
+
+def configured_database():
+    dsn = os.environ.get(DATABASE)
+    if dsn is None:
+        try:
+            dsn = st.secrets.get(DATABASE)
+        except (FileNotFoundError, KeyError):
+            return None
+    return dsn if isinstance(dsn, str) and dsn.strip() else None
+
+
+def backtest(report, product):
+    if not report:
+        return
+    with st.expander("Walk-forward backtest"):
+        st.caption(f"{report['training']} initial windows, {report['validation']} selection windows "
+                   f"and {report['holdout']} later evaluation windows. Earlier resolved outcomes "
+                   "train each fit. These historical results are separate from the live ledger.")
+        st.dataframe(report["scores"].style.format({"Brier": "{:.4f}", "Accuracy": "{:.1%}"}))
+        st.download_button("Export backtest CSV", report["observations"].to_csv(index=False),
+                           f"oracle-{product}-backtest.csv", "text/csv")
 
 
 @st.fragment(run_every="10s")
 def prediction_panel(asset):
-    st.markdown("#### Oracle crypto chart")
     product = f"{asset}-USD"
-    # Keep earlier Yahoo observations isolated from Coinbase reference outcomes.
-    reference = f"Coinbase · {product}"
-    observations = None
-    model, report = None, None
-    if not server_opt_in(AUTHORIZATION):
-        problem = "Coinbase Exchange feed disabled. Server-side data-use authorization is required."
+    view = st.radio("Oracle view", ["Live chart", "Performance & prediction log"],
+                    horizontal=True, key="oracle_performance_view")
+    performance = view == "Performance & prediction log"
+    st.markdown("#### Oracle crypto chart")
+    dsn = configured_database()
+    authorized = server_opt_in(AUTHORIZATION)
+    feed = coinbase_feed() if authorized else None
+    snapshot = feed.snapshot(asset) if feed else None
+    now = utc_now()
+    model, report, history, ledger_rows, failures = None, None, [], [], []
+    problem = "Coinbase Exchange feed disabled. Server-side data-use authorization is required."
+    if snapshot:
+        st.caption(f"Coinbase Exchange · {product} · completed 1-minute USD candles · UTC")
+        if snapshot.observed is not None:
+            st.caption(f"Last successful refresh · {snapshot.observed:%Y-%m-%d %H:%M:%S} UTC")
+        if snapshot.error:
+            st.warning(f"Feed interrupted ({snapshot.error}). Next retry eligible at "
+                       f"{snapshot.retry_at:%H:%M:%S} UTC.")
+        problem = "Waiting for fresh completed candles."
+    if dsn:
+        try:
+            log = prediction_log(dsn)
+            if snapshot is not None:
+                start_collector(dsn, log, feed)
+                analysis = None, None, problem
+                if snapshot.fresh(now) and not snapshot.error:
+                    analysis = analyze_snapshot(snapshot.candles)
+                _, report, _ = analysis
+                model, problem = collect(log, asset, snapshot, analysis)
+            if performance:
+                ledger_rows = log.history(asset)
+                failures = log.failures(asset)
+                history = [row for row in ledger_rows if row["issued_at"] >= now - HISTORY]
+            else:
+                history = log.history(asset, now - 180 * MINUTE)
+        except (psycopg.Error, OSError):
+            model, problem = None, "Oracle PostgreSQL ledger is unavailable. Issuance is paused."
     else:
-        feed = coinbase_feed().snapshot(asset)
-        now = pd.Timestamp(datetime.now(timezone.utc))
-        st.caption(f"Coinbase Exchange · {product} · closed 1-minute USD candles · UTC")
-        if feed.observed is not None:
-            st.caption(f"Last successful refresh · {feed.observed:%Y-%m-%d %H:%M:%S} UTC")
-        if feed.error:
-            st.warning(f"Feed interrupted ({feed.error}). Next retry eligible at "
-                       f"{feed.retry_at:%H:%M:%S} UTC. Displayed candles may be old.")
-        problem = "Waiting for completed candles."
-        if not feed.candles.empty:
-            if not feed.error and feed.fresh(now):
-                observations = feed.candles.Close, now
-            model, report, problem = analyze_snapshot(feed.candles)
-            if not feed.fresh(now) or feed.error:
-                model, problem = None, "Forecast paused until the feed returns fresh candles."
-            st.iframe(chart_html(feed.candles, model), height=380,
-                      alt=f"{product} candlestick chart with Oracle forecast")
-            latest = feed.candles.index[-1] + MINUTE
-            st.caption(f"Latest displayed close · {latest:%Y-%m-%d %H:%M} UTC")
+        problem = "Configure the Oracle PostgreSQL ledger to issue and track live forecasts."
+        if snapshot is not None and snapshot.fresh(now) and not snapshot.error:
+            _, report, _ = analyze_snapshot(snapshot.candles)
+
+    if snapshot is not None and not snapshot.candles.empty:
+        frame = performance_frame(history)
+        markers = frame.to_dict("records")
+        st.iframe(chart_html(snapshot.candles, model, markers, limit=2880 if performance else 180),
+                  height=380, alt=f"{product} candlestick chart and Oracle forecasts")
+        st.caption(f"Latest displayed close · {snapshot.candles.index[-1] + MINUTE:%Y-%m-%d %H:%M} UTC")
     a, b = st.columns(2)
     a.metric("Reference UP probability", f"{model['p_up']:.1%}" if model else "—")
     b.metric("Reference NOT UP probability", f"{1-model['p_up']:.1%}" if model else "—")
-    auto = st.toggle("Automatically record research predictions", key="oracle_record_auto",
-                     disabled=not bool(model))
     if model:
-        st.caption(f"${model['reference']:,.6g} at {model['at']} · target {model['target']} · "
-                   f"{report['candidate']}")
+        st.metric("Forecast target price", f"${model['predicted_usd']:,.6g}")
+        st.caption(f"Reference ${model['reference']:,.6g} · target {model['target']} · {model['version']}")
     else:
         st.info(problem)
-    st.caption("Oracle estimates whether the Coinbase USD close rises over 15 minutes. "
-               "Kalshi contracts use their own settlement methodology.")
-
-    if report:
-        with st.expander("Walk-forward backtest", expanded=True):
-            st.caption(f"{report['training']} initial windows, {report['validation']} model-selection "
-                       f"windows, and {report['holdout']} later evaluation windows. Outcomes are "
-                       "non-overlapping. Models refit on earlier resolved windows.")
-            st.dataframe(report["scores"].style.format({"Brier": "{:.4f}", "Accuracy": "{:.1%}"}))
-            st.caption("Lower Brier is better. This rolling sample measures historical performance.")
-            st.download_button("Export backtest CSV", report["observations"].to_csv(index=False),
-                               f"oracle-{product}-backtest.csv", "text/csv")
-    manual = bool(model) and st.button("Record this research forecast", disabled=auto)
-    try:
-        log = prediction_log(configured_log_path())
-        if observations is not None:
-            log.settle(reference, *observations)
-        if model and (auto or manual):
-            saved = log.save(reference, model)
-            if manual:
-                if saved:
-                    st.success("Research forecast recorded.")
-                else:
-                    st.info("A recorded forecast already covers this interval.")
-        entries = log.history(reference)
-    except (OSError, sqlite3.Error):
-        st.warning("Prediction log storage is unavailable. Refresh to retry.")
+    if performance:
+        st.caption("TradingView marks available historical candles by outcome. "
+                   "Scroll back for earlier candles in the two-day feed window.")
+        render_performance(performance_frame(ledger_rows), failures, asset, now)
     else:
-        show_progress(entries, product)
-    st.caption("The log is shared on this app instance. Automatic recording runs while the "
-               "selected asset is open and recording is enabled.")
+        backtest(report, product)

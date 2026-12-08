@@ -36,11 +36,15 @@ The Coinbase feed defaults to disabled. After confirming that [Coinbase market-d
 
 Oracle chooses among the historical base rate, the previous momentum-regime method and two regularized logistic models using chronological validation. The later walk-forward backtest compares Brier score and directional accuracy on non-overlapping 15-minute outcomes. Each fit uses outcomes resolved by the forecast timestamp. Export the backtest observations and recorded live forecasts as CSV. Predictive performance can vary by asset and period. Oracle forecasts the direction of the Coinbase reference close and uses exact-time reference prices to resolve logged observations.
 
-### Prediction log
+### Oracle Performance & Prediction Log
 
-Open Oracle and record manually or enable automatic recording for the selected asset. The log tracks the forecast, model version, target timestamp, observed close, resolution status, cumulative accuracy and Brier score. Each asset has its own timeline and CSV export. Recording and resolution run while the selected asset is open. Oracle scores exact target candles only.
+Choose **Performance & prediction log** in Oracle and select BTC, ETH, SOL or XRP. The ledger tracks every issued forecast once per asset and target window, with its model version, confidence, reference close and forecast price. Correct and incorrect outcomes use the exact completed Coinbase target candle. Pending forecasts remain unscored. When an exact target candle is still unavailable after five minutes and a healthy feed has returned, the outcome is marked unverifiable.
 
-The SQLite log is shared among visitors to the same app instance and survives browser refreshes. It uses `.atlas/oracle.sqlite3` by default. For persistence across redeployments, set `ATLAS_ORACLE_LOG_PATH` to a file on a persistent volume. Streamlit Community Cloud app storage is ephemeral, so export the CSV before a redeploy if you need to retain the history.
+Daily, weekly and monthly windows are trailing 24-hour, 7-day and 30-day periods in UTC, alongside lifetime statistics. The module reports directional accuracy, Brier score, USD mean absolute and root mean squared price errors, calibration and rolling results. Baselines use no change and the historical up frequency paired with the last observed price. The Oracle price estimate uses the median realized 15-minute return of previously resolved comparable windows. Model-version comparisons are observational. Live statistics exclude historical backtests. The history supports filters, search and CSV export, and TradingView shows forecast markers on candles available in the shared two-day chart history.
+
+Configure `ATLAS_ORACLE_DATABASE_URL` with persistent PostgreSQL 14+ in Streamlit Secrets or the server environment. Supply a dedicated database and a role that can create the Oracle tables and functions. For remote connections, use your provider's TLS settings. Keep this database across Streamlit restarts and redeployments. Oracle pauses issuance if it cannot record the prediction before its target time. Forecasts and their outcomes are append-only and deduplicated. The ledger also records feed failures and model abstentions.
+
+With the database and authorized Coinbase feed configured, opening Oracle starts a collector for all four assets while that Streamlit process is running. For continuous collection while Streamlit sleeps or redeploys, run `python -m oracle_collector` in an always-on service with the same database URL and `ATLAS_COINBASE_AUTHORIZED=true`. Concurrent collectors reuse the first recorded prediction for each window. A collector outage can leave gaps in issuance. Historical windows are never inserted retroactively as live forecasts.
 
 ### Kalshi contract radar
 
