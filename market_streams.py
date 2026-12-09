@@ -515,7 +515,12 @@ class KalshiStream(MarketSocket):
             return None
         bid_depth = sum(yes[key] for key in sorted(yes, reverse=True)[:5])
         ask_depth = sum(no[key] for key in sorted(no, reverse=True)[:5])
-        return {**features, "yes_bid": float(bid), "no_bid": float(no_bid),
+        bid_depth_10 = sum(yes[key] for key in sorted(yes, reverse=True)[:10])
+        ask_depth_10 = sum(no[key] for key in sorted(no, reverse=True)[:10])
+        total_depth_10 = bid_depth_10 + ask_depth_10
+        return {**features, "imbalance_10": float((bid_depth_10 - ask_depth_10) / total_depth_10),
+                "top_depth_share": float((yes[bid] + no[no_bid]) / total_depth_10),
+                "yes_bid": float(bid), "no_bid": float(no_bid),
                 "bid_size": float(yes[bid]), "ask_size": float(no[no_bid]),
                 "bid_depth_5": float(bid_depth), "ask_depth_5": float(ask_depth),
                 "imbalance_5": float((bid_depth - ask_depth) / (bid_depth + ask_depth)),
@@ -558,14 +563,20 @@ class KalshiStream(MarketSocket):
                       if raw_volume is not None and raw_volume >= 0 and self.connected else None)
             research = self.research_book(yes, no, book, now) if self.research and status == "Live" else None
             if research:
-                flows = [value for source, received, value in self.book_flow.get(ticker, ())
+                flows = [(source, value) for source, received, value in self.book_flow.get(ticker, ())
                          if now - 5 <= source <= received <= now]
-                trades = [signed for _, source, received, signed in self.trade_flow.get(ticker, ())
+                trades = [(source, signed) for _, source, received, signed in self.trade_flow.get(ticker, ())
                           if now - 5 <= source <= received <= now]
-                research.update({"flow_as_of": now, "observed_ofi_5s": sum(flows) if flows else None,
+                signed_volumes = [signed for _, signed in trades]
+                research.update({"flow_as_of": now,
+                                 "ofi_age": now - max(source for source, _ in flows) if flows else None,
+                                 "trade_age": now - max(source for source, _ in trades) if trades else None,
+                                 "observed_ofi_5s": sum(value for _, value in flows) if flows else None,
                                  "trade_intensity_5s": len(trades) / 5 if trades else None,
-                                 "signed_trade_volume_5s": sum(trades) if trades else None,
-                                 "largest_observed_trade_5s": max(map(abs, trades)) if trades else None})
+                                 "buy_volume_5s": sum(max(0, signed) for signed in signed_volumes) if trades else None,
+                                 "sell_volume_5s": sum(max(0, -signed) for signed in signed_volumes) if trades else None,
+                                 "signed_trade_volume_5s": sum(signed_volumes) if trades else None,
+                                 "largest_observed_trade_5s": max(map(abs, signed_volumes)) if trades else None})
             return {"contract": dict(contract), "status": status, "event": observation,
                     "research_book": research,
                     "volume_observation": volume, "depth_5": depth,

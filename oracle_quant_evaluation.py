@@ -24,9 +24,10 @@ def settlement_report(quant, archive, asset, level, start):
     report = {"attempted": len(attempts), "forecasted": len(all_rows), "comparisons": {}}
     verified = [row for row in all_rows if row["ticker"] in outcomes]
     report["settled"] = len(verified)
-    candidates = (row for row in quant.forecasts.values()
-                  if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION)
+    candidates = [row for row in quant.forecasts.values()
+                  if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION]
     report["multi_signal"] = evaluate_multi_signal(candidates, outcomes, start)
+    report["factor_study"] = evaluate_multi_signal(candidates, outcomes, start, study_factors=True)
     if verified:
         hits = sum(row["low_90"] <= float(outcomes[row["ticker"]]["settlement_index"]) <= row["high_90"]
                    for row in verified)

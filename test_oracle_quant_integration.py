@@ -41,6 +41,8 @@ class QuantIntegrationTests(TestCase):
             written, = QuantArchive(root).forecasts.values()
             self.assertEqual(written["checkpoint"], 5)
             self.assertEqual(written["observed_count"], 0)
+            self.assertIn("EWMA volatility", written["factors"]["measured"])
+            self.assertIn("5-second return", written["factors"]["measured"])
             self.assertEqual(written["multi_signal"]["observed_ofi_5s"], 8.)
             self.assertEqual(written["multi_signal"]["book_received"], book["received"])
             self.assertFalse(archive.forecasts.values())

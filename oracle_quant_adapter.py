@@ -53,6 +53,13 @@ def shadow_forecast(terms,ticks,now,simulate=False):
 LIVE_VERSION = "atlas-cf-live-math-v1"
 
 
+def settlement_call(probability):
+    if probability is None:
+        return "INSUFFICIENT EVIDENCE"
+    displayed = round(100 * probability, 1)
+    return "YES" if displayed >= 55 else "NO" if displayed <= 45 else "NEUTRAL"
+
+
 def live_forecast(terms, ticks, now, simulate=True):
     """Use fresh authorized 1 Hz observations, preserving actual elapsed time."""
     import numpy as np
