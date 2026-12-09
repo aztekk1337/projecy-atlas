@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+STATUSES = ("Correct", "Incorrect", "Pending", "Unverifiable")
 WINDOWS = {"Daily": 1, "Weekly": 7, "Monthly": 30, "Lifetime": None}
 
 
@@ -59,6 +60,27 @@ def period(frame, now, days):
     return frame if days is None else frame.loc[frame.issued_at >= now - pd.Timedelta(days=days)]
 
 
+def streak(statuses):
+    verified = [status for status in statuses if status in STATUSES[:2]]
+    if not verified:
+        return "—"
+    last = verified[-1]
+    count = 0
+    for status in reversed(verified):
+        if status != last:
+            break
+        count += 1
+    return f"{count} {last.lower()}"
+
+
+def headline(frame):
+    verified = frame.status.isin(STATUSES[:2])
+    left, right = st.columns(2)
+    accuracy = frame.loc[verified, "status"].eq("Correct").mean()
+    left.metric("Lifetime live accuracy", f"{accuracy:.1%}" if verified.any() else "—")
+    right.metric("Current streak", streak(frame.status))
+
+
 def render_performance(frame, failures, asset, now):
     st.markdown(
         '<div class="oracle-hero"><div class="oracle-title">ORACLE PERFORMANCE &amp; '
@@ -73,11 +95,11 @@ def render_performance(frame, failures, asset, now):
             sample = period(frame, now, days)
             stats = comparison(sample)
             counts = sample.status.value_counts()
-            rows.append({"Window": name, **{status: counts.get(status, 0) for status in
-                        ("Correct", "Incorrect", "Pending", "Unverifiable")},
+            rows.append({"Window": name, "Total": len(sample), **{status: counts.get(status, 0) for status in STATUSES},
                          "Accuracy": stats.loc["Oracle", "Accuracy"] if not stats.empty else None,
                          "Brier": stats.loc["Oracle", "Brier"] if not stats.empty else None,
                          "Price MAE (USD)": stats.loc["Oracle", "Price MAE (USD)"] if not stats.empty else None})
+        headline(frame)
         report = pd.DataFrame(rows).assign(Asset=asset, **{"As of UTC": now.isoformat()})
         st.dataframe(report.drop(columns=["Asset", "As of UTC"]), hide_index=True,
                      column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
@@ -125,3 +147,88 @@ def render_performance(frame, failures, asset, now):
             st.dataframe(events, hide_index=True)
             st.download_button("Export collection failures CSV", events.to_csv(index=False),
                                f"oracle-{asset}-collection-failures.csv", "text/csv")
+
+def contract_frame(archive, asset, now):
+    outcomes = archive.settled()
+    rows = []
+    for forecast in archive.forecasts.values():
+        if forecast["asset"] != asset:
+            continue
+        result = outcomes.get(forecast["ticker"])
+        yes = result["result"] == "yes" if result else None
+        probability = forecast["probability_yes"]
+        status = ("Correct" if (probability >= .5) == yes else "Incorrect") if result else (
+            "Unverifiable" if pd.Timestamp(forecast["close"]) + pd.Timedelta(days=1) <= now else "Pending"
+        )
+        rows.append({**forecast, "issued_at": pd.Timestamp(forecast["as_of"]),
+                     "status": status, "official_result": result["result"] if result else None,
+                     "settlement_index": result["settlement_index"] if result else None,
+                     "brier": (probability - yes) ** 2 if result else None})
+    return pd.DataFrame(sorted(rows, key=lambda row: row["issued_at"]))
+
+
+def render_contract_performance(frame, asset, now):
+    st.header("ORACLE PERFORMANCE & PREDICTION LOG")
+    st.caption("Kalshi contract checkpoints · Verified against official settlement")
+    if frame.empty:
+        st.info(f"No Kalshi contract forecasts recorded for {asset} yet.")
+        return
+    headline(frame)
+    rows = []
+    for name, days in WINDOWS.items():
+        window = period(frame, now, days)
+        counts = window.status.value_counts()
+        verified = counts.get("Correct", 0) + counts.get("Incorrect", 0)
+        rows.append({"Window": name, "Total": len(window), **{status: counts.get(status, 0) for status in STATUSES},
+                     "Accuracy": counts.get("Correct", 0) / verified if verified else None,
+                     "Brier": window.brier.mean() if verified else None})
+    st.dataframe(pd.DataFrame(rows), hide_index=True,
+                 column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+    verified = frame.loc[frame.status.isin(STATUSES[:2])].copy()
+    if not verified.empty:
+        verified["Correct"] = verified.status.eq("Correct")
+        st.subheader("Model and checkpoint performance")
+        st.dataframe(verified.groupby(["model_version", "checkpoint"]).agg(
+            Verified=("Correct", "size"), Accuracy=("Correct", "mean"), Brier=("brier", "mean")
+        ), column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+    st.caption("Unverifiable indicates that Atlas has no verified settlement 24 hours after close. "
+               "The status can update if an official result becomes available.")
+    st.subheader("Prediction history")
+    status = st.selectbox("Status", ("All", *STATUSES))
+    query = st.text_input("Search prediction ID, ticker, date or model").strip()
+    filtered = frame if status == "All" else frame.loc[frame.status.eq(status)]
+    if query:
+        fields = filtered[["id", "ticker", "as_of", "model_version"]].astype(str)
+        filtered = filtered.loc[fields.apply(lambda column: column.str.contains(query, case=False, regex=False)).any(axis=1)]
+    st.dataframe(filtered.tail(500).iloc[::-1], hide_index=True)
+    st.download_button("Export matching predictions CSV", filtered.to_csv(index=False),
+                       f"oracle-{asset}-kalshi-predictions.csv", "text/csv")
+
+
+def performance_panel(asset, mode):
+    import psycopg
+
+    from market_dashboard import setting
+    from oracle_contract_service import archive_path
+    from oracle_contract_ui import contract_archive
+    from oracle_prediction_ui import configured_storage, prediction_log
+    from oracle_storage import storage_problem
+
+    now = pd.Timestamp.now(tz="UTC")
+    st.button("Refresh prediction log")
+    try:
+        if mode == "Kalshi contract":
+            root = archive_path(setting)
+            if root:
+                render_contract_performance(contract_frame(contract_archive(root), asset, now), asset, now)
+                return
+        else:
+            config = configured_storage()
+            if config:
+                log = prediction_log(config)
+                render_performance(performance_frame(log.history(asset)), log.failures(asset), asset, now)
+                return
+    except (psycopg.Error, OSError, ValueError) as error:
+        st.error(storage_problem(error))
+        return
+    st.info("Prediction log requires a persistent writable ATLAS_ORACLE_DATA_DIR.")

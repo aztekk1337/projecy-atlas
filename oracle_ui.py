@@ -1,6 +1,6 @@
 """Oracle read-only research predictions and market display; no contract settlement or execution."""
 import streamlit as st
-from oracle_prediction_ui import prediction_panel
+from oracle_prediction_ui import activate_recording, prediction_panel
 from oracle_feed import ASSETS
 import plotly.graph_objects as go
 
@@ -51,6 +51,7 @@ def oracle_panel():
     <h1 class="oracle-title">ORACLE SCANNER</h1>
     <div class="oracle-sub">Contract-Aware Intelligence</div>
     </div>""")
+    problem = activate_recording()
     st.selectbox("Market", ASSETS, key="oracle_asset")
     with st.expander("Oracle information"):
         st.caption("15-minute Coinbase direction research and read-only Kalshi contract quotes.")
@@ -73,14 +74,21 @@ def oracle_panel():
         a.button("Paper YES", disabled=True, width="stretch")
         b.button("Paper NO", disabled=True, width="stretch")
     else:
-        if st.toggle("Infrastructure health", key="oracle_infrastructure"):
+        view = st.radio("Oracle view", ["Live chart", "Performance & prediction log", "Infrastructure health"],
+                        horizontal=True, key="oracle_performance_view")
+        if problem:
+            st.warning(problem)
+        if view == "Infrastructure health":
             from infrastructure_health import infrastructure_panel
             infrastructure_panel(asset)
+            return
+        mode = st.radio("Forecast mode", ["Kalshi contract", "Coinbase direction research"],
+                        horizontal=True, key="oracle_forecast_mode")
+        if view == "Performance & prediction log":
+            from oracle_performance import performance_panel
+            performance_panel(asset, mode)
+        elif mode == "Kalshi contract":
+            from oracle_contract_ui import contract_panel
+            contract_panel(asset)
         else:
-            mode = st.radio("Forecast mode", ["Kalshi contract", "Coinbase direction research"],
-                            horizontal=True, key="oracle_forecast_mode")
-            if mode == "Kalshi contract":
-                from oracle_contract_ui import contract_panel
-                contract_panel(asset)
-            else:
-                prediction_panel(asset)
+            prediction_panel(asset)

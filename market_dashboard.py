@@ -104,7 +104,7 @@ def render_quotes(asset, model, exchange, problem):
         up = p >= .5
         direction = "▲ UP" if up else "▼ NOT UP"
         direction_class = "oracle-up" if up else "oracle-down"
-        recording = "" if model.get("recorded", True) else "<p>Unrecorded forecast</p>"
+        recording = "" if model.get("recorded", True) else f"<p>{escape(problem)}</p>"
         forecast = (f'<div class="oracle-direction {direction_class}">{direction}</div>'
                     f'<progress max="1" value="{p}" aria-label="Probability of price rising"></progress>'
                     f'<p>UP {p:.1%} · Confidence {max(p, 1-p):.1%}</p>'

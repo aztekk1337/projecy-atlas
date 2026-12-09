@@ -1,6 +1,9 @@
 services:
   dashboard:
-    build: .
+    build:
+      context: .
+      args:
+        ATLAS_BUILD_SHA: ${ATLAS_BUILD_SHA:-}
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
@@ -14,6 +17,9 @@ services:
     environment:
       ATLAS_ORACLE_DATA_DIR: ${ATLAS_ORACLE_DATA_DIR-/var/lib/atlas}
       ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:-}
+      ATLAS_DISCORD_STATE_DIR: /var/lib/atlas
+      ATLAS_DISCORD_WEBHOOK_URL: ${ATLAS_DISCORD_DASHBOARD_WEBHOOK_URL:-}
+      ATLAS_DISCORD_ALLOW_TEST: ${ATLAS_DISCORD_ALLOW_TEST:-false}
       ATLAS_ORACLE_EXTERNAL_COLLECTOR: "true"
       ATLAS_ORACLE_MANAGED_SCHEMA: "true"
       ATLAS_COINBASE_AUTHORIZED: ${ATLAS_COINBASE_AUTHORIZED:-false}

@@ -1,4 +1,6 @@
 FROM python:3.12-slim
+ARG ATLAS_BUILD_SHA
+ENV ATLAS_BUILD_SHA=${ATLAS_BUILD_SHA}
 WORKDIR /app
 COPY *.py requirements*.txt ./
 COPY .streamlit/config.toml .streamlit/config.toml

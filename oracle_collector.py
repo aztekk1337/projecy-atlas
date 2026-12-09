@@ -9,7 +9,7 @@ import psycopg
 
 from oracle_backtest import analyze
 from oracle_feed import ASSETS, MINUTE, CandleFeed
-from oracle_storage import open_ledger, settings
+from oracle_storage import open_ledger, settings, storage_problem
 
 AUTHORIZATION = "ATLAS_COINBASE_AUTHORIZED"
 
@@ -67,7 +67,7 @@ def run_forever(log, feed):
     while True:
         started = time.monotonic()
         healthy = 0
-        for asset in ASSETS:
+        for asset in ASSETS if feed is not None else ():
             try:
                 snapshot = feed.snapshot(asset)
                 revision = snapshot.observed, snapshot.retry_at, snapshot.error
@@ -87,7 +87,12 @@ def run_forever(log, feed):
                 processed[asset] = revision
                 healthy += int(fresh)
             except (psycopg.Error, OSError, ValueError) as exc:
-                print(f"Oracle collector {asset}: {type(exc).__name__}", flush=True)
+                reason = storage_problem(exc)
+                print(f"Oracle collector {asset}: {reason}", flush=True)
+                try:
+                    log.failure(asset, utc_now().floor("min"), "Recording", reason)
+                except (psycopg.Error, OSError, ValueError):
+                    pass  # The sanitized failure is already present in process logs.
         if time.monotonic() - last_heartbeat >= 10:
             try:
                 log.heartbeat(worker_id, started_at, healthy)
@@ -97,43 +102,44 @@ def run_forever(log, feed):
         time.sleep(max(0.25, 1 - (time.monotonic() - started)))
 
 
+def start_services(log, feed, get=os.environ.get):
+    from atlas_discord import Publisher, kalshi_service
+    from oracle_contract_service import ContractArchive, archive_path, start_contract_worker
+
+    webhook = get("ATLAS_DISCORD_WEBHOOK_URL")
+    root = archive_path(get)
+    kalshi = None
+    if webhook or (root and str(get("ATLAS_CFBENCHMARKS_AUTHORIZED")).strip().lower() == "true"):
+        try:
+            kalshi = kalshi_service(get)
+        except (ValueError, TypeError):
+            print("Kalshi signing credentials could not be loaded.", flush=True)
+    try:
+        start_contract_worker(kalshi, root, get)
+    except (OSError, ValueError, TypeError):
+        print("Kalshi contract worker unavailable. Check CF entitlement, signing key and storage.", flush=True)
+    if webhook:
+        directory = get("ATLAS_DISCORD_STATE_DIR") or get("ATLAS_ORACLE_DATA_DIR")
+        if not directory:
+            print("Discord requires a persistent state directory.", flush=True)
+        else:
+            try:
+                Publisher(directory, log, feed, webhook, kalshi,
+                          contracts=ContractArchive(root) if root else None).start()
+            except (OSError, ValueError):
+                print("Discord publisher could not start. Check the webhook URL and state directory.", flush=True)
+
+
 def main():
-    if os.environ.get(AUTHORIZATION, "").strip().lower() != "true":
-        raise SystemExit(f"{AUTHORIZATION} must be enabled to run the collector.")
     config = settings()
     if not config:
         raise SystemExit("Configure ATLAS_ORACLE_DATA_DIR or ATLAS_ORACLE_DATABASE_URL.")
     try:
         log = open_ledger(config)
-    except (psycopg.Error, OSError, ValueError):
-        raise SystemExit("Oracle could not initialize its prediction ledger.") from None
-    feed = CandleFeed()
-    webhook = os.environ.get("ATLAS_DISCORD_WEBHOOK_URL", "").strip()
-    from oracle_contract_service import archive_path, start_contract_worker
-    root = archive_path()
-    kalshi = None
-    if webhook or (root and os.environ.get("ATLAS_CFBENCHMARKS_AUTHORIZED", "").lower() == "true"):
-        from atlas_discord import kalshi_service
-        try:
-            kalshi = kalshi_service()
-        except (ValueError, TypeError):
-            print("Kalshi connection unavailable: signing credentials could not be loaded.", flush=True)
-    worker = None
-    try:
-        worker = start_contract_worker(kalshi, root)
-    except (OSError, ValueError):
-        print("Kalshi contract worker unavailable. Check CF entitlement and archive settings.", flush=True)
-    if webhook:
-        from atlas_discord import Publisher
-        directory = os.environ.get("ATLAS_DISCORD_STATE_DIR") or os.environ.get("ATLAS_ORACLE_DATA_DIR")
-        if not directory:
-            print("Discord notifications paused: a persistent state directory is required.", flush=True)
-        else:
-            try:
-                Publisher(directory, log, feed, webhook, kalshi,
-                          contracts=worker.archive if worker else None).start()
-            except (OSError, ValueError):
-                print("Discord notifications paused: check the webhook URL and state directory.", flush=True)
+    except (psycopg.Error, OSError, ValueError) as exc:
+        raise SystemExit(storage_problem(exc)) from None
+    feed = CandleFeed() if os.environ.get(AUTHORIZATION, "").strip().lower() == "true" else None
+    start_services(log, feed)
     run_forever(log, feed)
 
 
