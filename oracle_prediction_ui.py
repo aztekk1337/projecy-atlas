@@ -8,7 +8,7 @@ import streamlit as st
 
 from live_ui import server_opt_in
 from oracle_backtest import analyze
-from market_dashboard import exchange_quote, render_quotes, setting
+from market_dashboard import configured_kalshi, exchange_quote, render_quotes, setting
 from oracle_terminal import live_chart
 from oracle_collector import AUTHORIZATION, collect, run_forever, utc_now
 from oracle_feed import ASSETS, CandleFeed, MINUTE
@@ -48,7 +48,11 @@ def start_sampler(_feed):
 def start_collector(config, _log, _feed):
     from oracle_collector import start_services
 
-    start_services(_log, _feed, setting)
+    try:
+        market = configured_kalshi()
+    except (ValueError, TypeError):
+        market = None
+    start_services(_log, _feed, setting, market=market)
     worker = Thread(target=run_forever, args=(_log, _feed), daemon=True,
                     name="oracle-collector")
     worker.start()

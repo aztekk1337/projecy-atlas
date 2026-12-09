@@ -22,7 +22,7 @@ def quant_panel(asset):
         st.write("Production champion · Oracle V2 validated checkpoints")
         st.write(f"{VERSION} · Conditional Gaussian settlement · Research only")
         st.write("midpoint-ridge-v1, midpoint-boosting-v1 · Quote challengers · Offline evaluation")
-    view = st.radio("Research view", ["Settlement intelligence", "Quote forecasting", "Market replay"],
+    view = st.radio("Research view", ["Settlement intelligence", "Quote forecasting", "Market replay", "Coinbase proxy history"],
                     horizontal=True)
     root = archive_path(setting)
     if not root:
@@ -31,7 +31,19 @@ def quant_panel(asset):
     archive = quant_archive(root)
     try:
         forecasts = [row for row in archive.forecasts.values() if row["asset"] == asset]
-        outcomes = contract_archive(root).settled()
+        contracts = contract_archive(root)
+        outcomes = contracts.settled()
+        if view == "Coinbase proxy history":
+            st.caption("Unvalidated Coinbase USD research. Actual results come from Kalshi.")
+            experiments = [row for row in contracts.experiments.values() if row["asset"] == asset]
+            if not experiments:
+                st.info("No Coinbase proxy estimates are recorded.")
+                return
+            table = pd.DataFrame([{**row, "official_result": outcomes.get(row["ticker"], {}).get("result")}
+                                  for row in experiments[-250:]])
+            st.dataframe(table[["ticker", "as_of", "checkpoint", "coinbase_close",
+                                "probability_yes", "official_result"]], hide_index=True)
+            return
         if view == "Quote forecasting":
             samples = [row for row in archive.quotes.values() if row["asset"] == asset]
             st.subheader("Kalshi midpoint research")

@@ -102,20 +102,20 @@ def run_forever(log, feed):
         time.sleep(max(0.25, 1 - (time.monotonic() - started)))
 
 
-def start_services(log, feed, get=os.environ.get):
+def start_services(log, feed, get=os.environ.get, market=None):
     from atlas_discord import Publisher, kalshi_service
     from oracle_contract_service import ContractArchive, archive_path, start_contract_worker
 
     webhook = get("ATLAS_DISCORD_WEBHOOK_URL")
     root = archive_path(get)
-    kalshi = None
-    if webhook or (root and str(get("ATLAS_CFBENCHMARKS_AUTHORIZED")).strip().lower() == "true"):
+    kalshi = market
+    if kalshi is None and (webhook or root):
         try:
             kalshi = kalshi_service(get)
         except (ValueError, TypeError):
             print("Kalshi signing credentials could not be loaded.", flush=True)
     try:
-        start_contract_worker(kalshi, root, get)
+        start_contract_worker(kalshi, root, get, feed)
     except (OSError, ValueError, TypeError):
         print("Kalshi contract worker unavailable. Check CF entitlement, signing key and storage.", flush=True)
     if webhook:

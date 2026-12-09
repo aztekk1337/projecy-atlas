@@ -179,14 +179,14 @@ class MarketSocket:
             backoff = min(30, backoff * 2)
 
     @staticmethod
-    def receive(socket):
+    def receive(socket, *, allow_errors=False):
         try:
             message = json.loads(socket.recv(timeout=1))
         except TimeoutError:
             return None
         if not isinstance(message, dict):
             raise RecoverStream("Invalid exchange message")
-        if message.get("type") == "error":
+        if message.get("type") == "error" and not allow_errors:
             raise RecoverStream("Exchange rejected the market subscription")
         return message
 
@@ -261,11 +261,15 @@ class CoinbaseStream(MarketSocket):
 
 
 class KalshiStream(MarketSocket):
-    def __init__(self, key_id, pem, dial=connect, discover=None, research=False):
+    def __init__(self, key_id, pem, dial=connect, discover=None, research=False, reference=False, fast_reference=False):
         key = serialization.load_pem_private_key(pem.encode(), password=None)
         kalshi_headers(key_id, key)  # Validate algorithm before starting a thread.
         super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), dial=dial)
         self.research = research
+        from oracle_contract_data import INDICES
+        from oracle_reference import ReferenceSubscriptions
+
+        self.reference = ReferenceSubscriptions(INDICES.values(), fast_reference) if reference else None
         self.discover = discover or (lambda asset: kalshi_markets(asset, self.throttled))
         self.discovery_retry_at = 0
         self.contracts, self.discovery_error = {}, {}
@@ -335,6 +339,8 @@ class KalshiStream(MarketSocket):
             return command_id
 
         send("subscribe", {"channels": ["market_lifecycle_v2"]})
+        if self.reference:
+            self.reference.start(send, time.time())
         while not self.stop.is_set():
             selected = self.active()
             if sent_at is not None and time.monotonic() - sent_at > 10:
@@ -353,9 +359,13 @@ class KalshiStream(MarketSocket):
                         send("subscribe", {"channels": MARKET_CHANNELS,
                                            "market_tickers": sorted(desired)})
                         sent_at = time.monotonic()
-            message = self.receive(socket)
+            message = self.receive(socket, allow_errors=True)
             if not message:
                 continue
+            if self.reference and self.reference.apply(message, send, time.time()):
+                continue
+            if message.get("type") == "error":
+                raise RecoverStream("Exchange rejected the market subscription")
             if message.get("type") == "subscribed":
                 subscription = message.get("msg", {})
                 channel, sid = subscription.get("channel"), subscription.get("sid")
@@ -446,6 +456,16 @@ class KalshiStream(MarketSocket):
                         from oracle_quant_math import order_flow
                         flow = self.book_flow.setdefault(ticker, deque(maxlen=256))
                         flow.append((observation["source"], received, order_flow(previous_top, latest_top)))
+
+    def reference_ticks(self, index, now):
+        if self.reference is None or not self.connected:
+            return []
+        return self.reference.view(index, now)
+
+    def reference_diagnostics(self, index, now):
+        if self.reference is None:
+            return []
+        return self.reference.diagnostics(index, now.timestamp(), self.connected, self.error)
 
     @staticmethod
     def research_top(yes, no):

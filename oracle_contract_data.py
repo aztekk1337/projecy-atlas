@@ -1,18 +1,14 @@
 """Official Kalshi terms, CF Benchmarks ticks and finalized settlements."""
 
-from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 import json
-import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from cryptography.hazmat.primitives import serialization
-
 from live_data import SERIES, timestamp
-from market_streams import KALSHI_WS, MarketSocket, RecoverStream, decimal, kalshi_headers
+from market_streams import decimal
 
 INDICES = {"BTC": "BRTI", "ETH": "ETHUSD_RTI", "SOL": "SOLUSD_RTI", "XRP": "XRPUSD_RTI"}
 RULE_IDS = {"BTC": ("BRTI",), "ETH": ("ETHUSDRTI",), "SOL": ("SOLUSDRTI",), "XRP": ("XRPUSDRTI",)}
@@ -84,61 +80,3 @@ def settlement(ticker, fetch=urlopen):
             "strike_type": row.get("strike_type"), "open": row.get("open_time"),
             "rules": row.get("rules_primary", ""), "secondary_rules": row.get("rules_secondary", ""),
             "source": "Kalshi finalized market REST"}
-
-
-class BenchmarkStream(MarketSocket):
-    """An entitlement failure on the CF channel leaves market quotes running."""
-
-    def __init__(self, key_id, pem, **kwargs):
-        key = serialization.load_pem_private_key(pem.replace("\\n", "\n").encode(), password=None)
-        kalshi_headers(key_id, key)
-        super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), **kwargs)
-        self.reset()
-
-    def reset(self):
-        self.values = defaultdict(lambda: deque(maxlen=180))
-        self.sequence = None
-
-    def session(self, socket):
-        socket.send(json.dumps({"id": 1, "cmd": "subscribe", "params": {
-            "channels": ["cfbenchmarks_value"], "index_ids": list(INDICES.values())
-        }}))
-        while not self.stop.is_set():
-            message = self.receive(socket)
-            if message and message.get("type") == "cfbenchmarks_value":
-                self.apply(message, time.time())
-
-    def apply(self, message, received):
-        msg = message.get("msg")
-        if not isinstance(msg, dict) or msg.get("index_id") not in INDICES.values():
-            return
-        seq = message.get("seq")
-        if not isinstance(seq, int):
-            raise RecoverStream("CF Benchmarks message missing sequence")
-        with self.lock:
-            if self.sequence is not None and seq != self.sequence + 1:
-                raise RecoverStream("CF Benchmarks sequence gap")
-            self.sequence = seq
-            try:
-                raw = json.loads(msg.get("data", "{}"))
-            except (ValueError, TypeError):
-                return
-            if not isinstance(raw, dict):
-                return
-            value = decimal(raw.get("value"))
-            source = raw.get("time")
-            if (raw.get("type") != "value" or raw.get("id") != msg["index_id"]
-                    or not isinstance(source, int) or value is None or value <= 0
-                    or not 0 <= received - source / 1000 <= 30):
-                return
-            ticks = self.values[msg["index_id"]]
-            if not ticks or source > ticks[-1]["source_ms"]:
-                ticks.append({"price": float(value), "source_ms": source, "received": received,
-                              "window": msg.get("last_60s_windowed_average_15min")})
-
-    def view(self, index, now):
-        with self.lock:
-            ticks = list(self.values[index])
-            if not self.connected or not ticks or not 0 <= now.timestamp() - ticks[-1]["source_ms"] / 1000 <= 3:
-                return []
-            return ticks

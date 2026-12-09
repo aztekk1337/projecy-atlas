@@ -12,14 +12,16 @@ from live_ui import server_opt_in
 from market_streams import CoinbaseStream, KalshiStream
 
 
-def setting(name):
+def setting(name, default=None):
     value = os.environ.get(name)
     if value is None:
         try:
             value = st.secrets.get(name)
         except (FileNotFoundError, KeyError):
-            return None
-    return value.strip() if isinstance(value, str) and value.strip() else None
+            return default
+    if isinstance(value, bool):
+        return str(value).lower()
+    return value.strip() if isinstance(value, str) and value.strip() else default
 
 
 @st.cache_resource
@@ -28,8 +30,8 @@ def coinbase_connection():
 
 
 @st.cache_resource
-def kalshi_connection(key_id, pem):
-    return KalshiStream(key_id, pem.replace("\\n", "\n")).start()
+def kalshi_connection(key_id, pem, reference=False, fast=False, research=False):
+    return KalshiStream(key_id, pem.replace("\\n", "\n"), reference=reference, fast_reference=fast, research=research).start()
 
 
 def exchange_quote(asset):
@@ -39,6 +41,15 @@ def exchange_quote(asset):
     return {"status": "Disabled", "price": None, "event": None}
 
 
+def configured_kalshi():
+    key_id, pem = setting("ATLAS_KALSHI_KEY_ID"), setting("ATLAS_KALSHI_PRIVATE_KEY")
+    if server_opt_in("ATLAS_KALSHI_AUTHORIZED") and key_id and pem:
+        return kalshi_connection(key_id, pem, server_opt_in("ATLAS_CFBENCHMARKS_AUTHORIZED"),
+                                 server_opt_in("ATLAS_CFBENCHMARKS_5HZ_AUTHORIZED"),
+                                 server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"))
+    return None
+
+
 def contract_quote(asset):
     if not server_opt_in("ATLAS_KALSHI_AUTHORIZED"):
         return {"status": "Disabled", "error": "Market data authorization required."}
@@ -46,7 +57,7 @@ def contract_quote(asset):
     if not key_id or not pem:
         return {"status": "Disconnected", "error": "Kalshi market data credentials are missing."}
     try:
-        stream = kalshi_connection(key_id, pem)
+        stream = configured_kalshi()
         return {**stream.view(asset), "latency": stream.latency(asset)}
     except (ValueError, TypeError):
         return {"status": "Disconnected", "error": "Kalshi signing key could not be loaded."}

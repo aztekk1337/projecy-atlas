@@ -34,6 +34,10 @@ def infrastructure_panel(asset):
     st.dataframe(pd.DataFrame(health_rows(asset)), hide_index=True)
     st.caption("Exchange event to server receipt. Up to 512 samples per venue and asset, "
                "since the current connection opened. P95 uses nearest rank.")
+    from oracle_contract_ui import show_reference_diagnostics
+
+    st.subheader("Kalshi reference feed")
+    show_reference_diagnostics(asset)
     discord_health()
     dsn = configured_storage()
     if not dsn:
