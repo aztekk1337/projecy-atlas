@@ -135,7 +135,7 @@ class ContractWorker:
             self.models = {asset: train(examples, outcomes, asset) for asset in ASSETS}
             self.retrain_at = time.monotonic() + 300
         for asset in ASSETS:
-            quote = self.market.view(asset)
+            quote = self.market.view(asset, now.timestamp())
             terms = official_terms(asset, quote.get("contract"))
             if terms is None:
                 continue

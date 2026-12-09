@@ -122,6 +122,7 @@ def live_forecast(terms, ticks, now, simulate=True):
                 "source_ms": last["source_ms"], "received": last["received"], "reference_price": float(prices[-1]),
                 "as_of": now.isoformat(),
                 "observed_count": observed_count, "observed_sum": observed_sum,
+                "reference_momentum": float(math.log(prices[-1] / prices[0])),
                 "sigma_dollars_per_sqrt_second": math.sqrt(variance), "simulation": simulation}
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         return unavailable(f"Reference inputs failed validation: {exc}")

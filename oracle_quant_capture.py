@@ -4,6 +4,7 @@ from pathlib import Path
 
 from oracle_contract_model import CHECKPOINTS
 from oracle_jsonl import Journal
+from oracle_multi_signal import capture
 from oracle_quant_adapter import LIVE_VERSION, live_forecast
 
 RESEARCH_CHECKPOINTS = (*CHECKPOINTS[:3], 3, 1, .5)
@@ -58,7 +59,8 @@ class QuantArchive:
         if estimate["status"] != "research_only_unvalidated":
             self.coverage.put(row["id"], row)
             return
-        self.forecasts.put(row["id"], {**row, "champion_probability": champion})
+        self.forecasts.put(row["id"], {**row, "champion_probability": champion,
+                                      "multi_signal": capture(terms, quote, estimate, now)})
 
     def record_quote(self, terms, quote, ticks, now, champion, estimate_at):
         book = quote.get("research_book")
