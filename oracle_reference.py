@@ -19,6 +19,7 @@ class ReferenceSubscriptions:
         with self.lock:
             self.pending, self.sids, self.seq, self.available, self.errors = {}, {}, {}, {}, {}
             self.requested = {}
+            self.sequence_recoveries = defaultdict(int)
             self.superseded = deque(maxlen=64)
             self.ticks = defaultdict(lambda: deque(maxlen=360))
 
@@ -70,33 +71,33 @@ class ReferenceSubscriptions:
                     self.pending.pop(command_id, None)
                 self.pending[send("update_subscription", {"sid": sid, "action": "indexlist"})] = (subscribed, False)
                 return True
-            if kind in tuple(item + "_indexlist" for item in self.channels):
-                active = kind.removesuffix("_indexlist")
+            is_index_list = kind in tuple(item + "_indexlist" for item in self.channels)
+            if not is_index_list and kind not in self.channels:
+                return False
+            active = kind.removesuffix("_indexlist") if is_index_list else kind
+            if channel != active:
+                # An index-list response without sequence metadata can still
+                # answer the pending diagnostic request, but cannot advance a SID.
+                if not (is_index_list and sid is None and pending == (active, False)):
+                    return True
+            else:
+                sequence = message.get("seq")
+                old = self.seq.get(sid)
+                if type(sequence) is not int or (old is not None and sequence != old + 1):
+                    self.sequence_recoveries[active] += 1
+                    from atlas_feed_watchdog import Recovery, resubscribe_reference
+
+                    resubscribe_reference(self, Recovery(active, "Reference sequence gap", "resubscribe"),
+                                          send, now)
+                    return True
+                self.seq[sid] = sequence
+            if is_index_list:
                 ids = payload.get("index_ids")
                 if isinstance(ids, list):
                     self.available[active] = {item for item in ids if isinstance(item, str)}
-                if pending:
+                if pending == (active, False):
                     self.pending.pop(command_id, None)
                 return True
-            if kind not in self.channels:
-                return False
-            if channel != kind:
-                return True
-            sequence = message.get("seq")
-            old = self.seq.get(sid)
-            if not isinstance(sequence, int) or (old is not None and sequence != old + 1):
-                # Retire only this subscription. The market book and sibling channel remain open.
-                send("unsubscribe", {"sids": [sid]})
-                self.sids.pop(sid, None)
-                self.seq.pop(sid, None)
-                self.errors.pop(kind, None)
-                self.available.pop(kind, None)
-                for key in list(self.ticks):
-                    if key[0] == kind:
-                        del self.ticks[key]
-                self.subscribe(kind, send, now)
-                return True
-            self.seq[sid] = sequence
             index = payload.get("index_id")
             if index not in self.indices:
                 return True
@@ -152,5 +153,6 @@ class ReferenceSubscriptions:
                 latency = round((latest["received"] - latest["source_ms"] / 1000) * 1000, 1) if latest else None
                 rows.append({"Channel": channel, "Index": index, "Status": label,
                              "Latest source age (s)": age, "Latest receipt lag (ms)": latency,
-                             "Ticks in last 10s": len(recent), "Error code": error[1] if error else None})
+                             "Ticks in last 10s": len(recent), "Sequence recoveries": self.sequence_recoveries[channel],
+                             "Error code": error[1] if error else None})
             return rows

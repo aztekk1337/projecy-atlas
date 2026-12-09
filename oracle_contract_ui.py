@@ -53,7 +53,7 @@ def contract_panel(asset, kalshi_only=False):
     terms = official_terms(asset, market)
     b.metric("Official price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
     ticks = []
-    stream, _ = reference_connection_status()
+    stream, reference_status = reference_connection_status()
     if terms and stream:
         ticks = stream.reference_ticks(terms.index, utc_now())
     if ticks:
@@ -62,7 +62,11 @@ def contract_panel(asset, kalshi_only=False):
         st.caption(f"CF Benchmarks {terms.index} · ${index:,.{terms.precision}f} · settlement uses the rounded final-minute average")
     else:
         c.metric("CF index − target", "Unavailable")
-    render_live_math(asset, terms, ticks, quote)
+    if terms and stream and not ticks:
+        diagnostics = stream.reference_diagnostics(terms.index, utc_now())
+        if diagnostics:
+            reference_status = diagnostics[0]["Status"]
+    render_live_math(asset, terms, ticks, quote, reference_status if not ticks else None)
     with st.expander("Validated machine-learning forecast"):
         if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
             render_validated_contract(asset, terms, ticks, quote, utc_now())
@@ -150,7 +154,7 @@ def configured_temporary_research():
         return temporary_research(None)
 
 
-def render_live_math(asset, terms, ticks, quote):
+def render_live_math(asset, terms, ticks, quote, reference_status=None):
     st.markdown("##### Experimental settlement probability")
     st.caption("Official CF Benchmarks inputs · Unvalidated mathematical research")
     now = utc_now()
@@ -162,6 +166,8 @@ def render_live_math(asset, terms, ticks, quote):
     if gaussian is None:
         st.caption("Outcome · INSUFFICIENT EVIDENCE")
         st.info(research["reason"])
+        if terms and reference_status:
+            st.caption(f"CF Benchmarks {terms.index} · {reference_status}")
         if "warmup_ticks" in research:
             st.progress(min(1., research["warmup_ticks"] / 30), text="Reference feed warm-up")
         return
