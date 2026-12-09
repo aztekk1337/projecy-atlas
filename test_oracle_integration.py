@@ -1,5 +1,6 @@
 import os
 import unittest
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
@@ -11,7 +12,8 @@ from oracle_backtest import analyze, features, training_samples, walk_forward
 from oracle_chart import chart_payload
 from oracle_feed import CandleFeed, HISTORY, MINUTE, Snapshot, parse_candles
 from oracle_log import ForecastLog
-from oracle_collector import resolve_due
+from oracle_collector import collect, resolve_due
+from oracle_jsonl import JsonlForecastLog
 from oracle_performance import calibration, comparison, performance_frame
 import psycopg
 from test_app import sample_quote
@@ -138,7 +140,7 @@ class OracleIntegrationTests(unittest.TestCase):
             app = AppTest.from_file("app.py", default_timeout=30).run()
             app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
             self.assertFalse(list(app.exception))
-            self.assertTrue(any("Unrecorded forecast" in item.proto.body for item in app.get("html")))
+            self.assertTrue(any("Preview only" in item.proto.body for item in app.get("html")))
             self.assertFalse(chart.call_args.args[2]["recorded"])
             ledger.assert_not_called()
             collector.assert_not_called()
@@ -146,6 +148,40 @@ class OracleIntegrationTests(unittest.TestCase):
             app.run()
             self.assertFalse(list(app.exception))
             self.assertIsNone(chart.call_args.args[2])
+
+    def test_jsonl_collects_resolves_and_displays_after_reopen(self):
+        issued = pd.Timestamp.now(tz="UTC").floor("min") - 20 * MINUTE
+        target = issued + 15 * MINUTE
+        closed = candles(target)
+        with TemporaryDirectory() as root:
+            first = JsonlForecastLog(root)
+            for asset in ("BTC", "ETH", "SOL", "XRP"):
+                model = {"at": issued.isoformat(), "target": target.isoformat(), "p_up": .75,
+                         "reference": 90., "predicted_usd": 100., "base_rate_up": .5,
+                         "version": "jsonl-integration-fixture"}
+                with patch("oracle_jsonl.utc_now", return_value=issued.to_pydatetime()):
+                    for _ in range(2):
+                        recorded, _ = collect(first, asset, Snapshot(candles(issued), issued),
+                                              (model, None, ""), issued)
+                        self.assertIsNotNone(recorded)
+                resolve_due(first, asset, closed, target)
+                history = JsonlForecastLog(root).history(asset)
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["actual_usd"], closed.iloc[-1].Close)
+
+            with patch.dict("os.environ", {"ATLAS_ORACLE_DATA_DIR": root,
+                                           "ATLAS_ORACLE_DATABASE_URL": "",
+                                           "ATLAS_ORACLE_EXTERNAL_COLLECTOR": "true",
+                                           "ATLAS_COINBASE_AUTHORIZED": "false",
+                                           "ATLAS_KALSHI_AUTHORIZED": "false"}), \
+                 patch("oracle_prediction_ui.live_chart") as chart:
+                app = AppTest.from_file("app.py", default_timeout=30).run()
+                app.radio(key="oracle_performance_view").set_value("Performance & prediction log").run()
+                app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
+                self.assertFalse(list(app.exception), [error.message for error in app.exception])
+                self.assertEqual(next(m.value for m in app.metric if m.label == "Current streak"), "1 correct")
+                self.assertTrue(any("jsonl-integration-fixture" in str(table.value) for table in app.dataframe))
+                chart.assert_not_called()
 
     def test_streamlit_live_oracle_and_outage(self):
         now = pd.Timestamp.now(tz="UTC").floor("min")
@@ -192,6 +228,8 @@ class OracleIntegrationTests(unittest.TestCase):
             self.assertTrue(any("ORACLE PERFORMANCE" in item.value for item in app.markdown))
             self.assertTrue(any("Confidence calibration" in item.value for item in app.markdown))
             self.assertTrue(any("Rolling performance" in item.value for item in app.markdown))
+            chart.assert_called_once()
+            app.radio(key="oracle_performance_view").set_value("Live chart").run()
             feed.latest.return_value = Snapshot(snapshot.candles, now, "HTTP 503", now + MINUTE)
             app.run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])

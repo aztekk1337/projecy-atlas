@@ -82,10 +82,10 @@ def bloodhunt():
             "decisions": [str(text)[:140] for text in telemetry.get("decisions", [])[:5]]}
 
 
-def kalshi_service():
-    if os.environ.get("ATLAS_KALSHI_AUTHORIZED", "").lower().strip() != "true":
+def kalshi_service(get=os.environ.get):
+    if get("ATLAS_KALSHI_AUTHORIZED", "").lower().strip() != "true":
         return None
-    key, pem = os.environ.get("ATLAS_KALSHI_KEY_ID"), os.environ.get("ATLAS_KALSHI_PRIVATE_KEY")
+    key, pem = get("ATLAS_KALSHI_KEY_ID"), get("ATLAS_KALSHI_PRIVATE_KEY")
     if key and pem:
         return KalshiStream(key, pem.replace("\\n", "\n")).start()
     return None
@@ -172,7 +172,7 @@ class Publisher:
 
     def market_alerts(self, now):
         for asset in ASSETS:
-            snapshot = self.feed.latest(asset)
+            snapshot = self.feed.latest(asset) if self.feed else None
             self.feed_status("Coinbase " + asset, not snapshot.error and snapshot.fresh(now)
                              if snapshot is not None else None, now)
             if self.kalshi is None:
@@ -232,6 +232,7 @@ class Publisher:
                 self.market_alerts(now)
                 self.bloodhunt_alerts(now)
                 self.outbox.flush()
+                self.state.put("publisher", {"at": now, "status": "Active"}, replace=True)
             except (psycopg.Error, OSError, ValueError, TypeError) as exc:
                 print(f"Atlas Discord publisher: {type(exc).__name__}", flush=True)
             time.sleep(5)

@@ -1,5 +1,10 @@
 """Atlas production entry point for the read-only Oracle scanner."""
 
+import os
+from pathlib import Path
+import re
+import subprocess
+
 import streamlit as st
 
 from atlas_mobile import apply_mobile_styles
@@ -25,3 +30,21 @@ st.html("""
 """)
 apply_mobile_styles()
 oracle_panel()
+
+
+@st.cache_data
+def deployed_revision():
+    revision = os.environ.get("ATLAS_BUILD_SHA", "")
+    if not revision:
+        try:
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+                stderr=subprocess.DEVNULL, text=True, timeout=2,
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None
+
+
+revision = deployed_revision()
+st.caption(f"Build commit {revision}" if revision else "Build commit unavailable")

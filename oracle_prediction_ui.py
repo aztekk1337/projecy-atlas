@@ -1,6 +1,5 @@
 """Oracle's synchronized chart, live performance ledger and separate backtest."""
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event, Thread
 
@@ -9,12 +8,12 @@ import streamlit as st
 
 from live_ui import server_opt_in
 from oracle_backtest import analyze
-from market_dashboard import exchange_quote, render_quotes
+from market_dashboard import exchange_quote, render_quotes, setting
 from oracle_terminal import live_chart
 from oracle_collector import AUTHORIZATION, collect, run_forever, utc_now
-from oracle_feed import ASSETS, CandleFeed, HISTORY, MINUTE
-from oracle_storage import open_ledger, settings
-from oracle_performance import performance_frame, render_performance
+from oracle_feed import ASSETS, CandleFeed, MINUTE
+from oracle_storage import open_ledger, settings, storage_problem
+from oracle_performance import performance_frame
 
 
 @st.cache_resource
@@ -45,7 +44,10 @@ def start_sampler(_feed):
 
 
 @st.cache_resource
-def start_collector(dsn, _log, _feed):
+def start_collector(config, _log, _feed):
+    from oracle_collector import start_services
+
+    start_services(_log, _feed, setting)
     worker = Thread(target=run_forever, args=(_log, _feed), daemon=True,
                     name="oracle-collector")
     worker.start()
@@ -53,16 +55,21 @@ def start_collector(dsn, _log, _feed):
 
 
 def configured_storage():
-    def get(name):
-        value = os.environ.get(name)
-        if value is None:
-            try:
-                value = st.secrets.get(name)
-            except (FileNotFoundError, KeyError):
-                return None
-        return value if isinstance(value, str) else None
+    return settings(setting)
 
-    return settings(get)
+
+def activate_recording():
+    config = configured_storage()
+    if not config:
+        return "Recording requires ATLAS_ORACLE_DATA_DIR on a persistent writable volume."
+    try:
+        log = prediction_log(config)
+        if not server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR"):
+            feed = coinbase_feed() if server_opt_in(AUTHORIZATION) else None
+            start_collector(config, log, feed)
+    except (psycopg.Error, OSError, ValueError) as exc:
+        return storage_problem(exc)
+    return None
 
 
 def backtest(report, product):
@@ -78,10 +85,8 @@ def backtest(report, product):
 
 
 @st.cache_data(ttl=2, max_entries=24, show_spinner=False)
-def ledger_history(dsn, asset, full, _log):
-    if full:
-        return _log.history(asset), _log.failures(asset)
-    return _log.history(asset, utc_now() - 180 * MINUTE), []
+def ledger_history(config, asset, _log):
+    return _log.history(asset, utc_now() - 180 * MINUTE)
 
 
 @st.cache_data(ttl=5, max_entries=24, show_spinner=False)
@@ -92,10 +97,6 @@ def publish_snapshot(dsn, asset, observed, retry_at, _log, _snapshot, _analysis)
 @st.fragment(run_every="1s")
 def prediction_panel(asset):
     product = f"{asset}-USD"
-    view = st.radio("Oracle view", ["Live chart", "Performance & prediction log"],
-                    horizontal=True, key="oracle_performance_view")
-    performance = view == "Performance & prediction log"
-
     dsn = configured_storage()
     authorized = server_opt_in(AUTHORIZATION)
     feed = coinbase_feed() if authorized else None
@@ -103,33 +104,28 @@ def prediction_panel(asset):
         start_sampler(feed)
     snapshot = feed.latest(asset) if feed is not None else None
     now = utc_now()
-    model, report, history, ledger_rows, failures = None, None, [], [], []
+    model, report, history = None, None, []
     problem = ("Waiting for completed exchange candles." if authorized else
                "Coinbase market data is disabled.")
     if dsn:
         try:
             log = prediction_log(dsn)
             if snapshot is not None:
-                if not server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR"):
-                    start_collector(dsn, log, feed)
                 analysis = None, None, problem
                 if snapshot.fresh(now) and not snapshot.error:
                     analysis = analyze_snapshot(snapshot.candles)
                 _, report, _ = analysis
                 model, problem = publish_snapshot(dsn, asset, snapshot.observed, snapshot.retry_at,
                                                   log, snapshot, analysis)
-            if performance:
-                ledger_rows, failures = ledger_history(dsn, asset, True, log)
-                history = [row for row in ledger_rows if row["issued_at"] >= now - HISTORY]
-            else:
-                history, _ = ledger_history(dsn, asset, False, log)
-        except (psycopg.Error, OSError, ValueError):
-            model, problem = None, "Oracle prediction ledger is unavailable. Issuance is paused."
+            history = ledger_history(dsn, asset, log)
+        except (psycopg.Error, OSError, ValueError) as exc:
+            model, problem = None, storage_problem(exc)
     elif snapshot is not None:
         if snapshot.fresh(now) and not snapshot.error:
             candidate, report, problem = analyze_snapshot(snapshot.candles)
             if candidate is not None and snapshot.fresh(utc_now()):
                 model = dict(candidate, recorded=False)
+                problem = "Preview only. Set ATLAS_ORACLE_DATA_DIR to record forecasts."
             elif candidate is not None:
                 problem = "Waiting for fresh completed exchange candles."
         else:
@@ -140,7 +136,7 @@ def prediction_panel(asset):
     if snapshot is not None and not snapshot.candles.empty:
         frame = performance_frame(history)
         live_chart(asset, snapshot.candles, model, frame.to_dict("records"),
-                   2880 if performance else 180, exchange)
+                   180, exchange)
         with st.expander("Market data status"):
             st.caption(f"Last closed exchange candle · {snapshot.candles.index[-1] + MINUTE:%H:%M:%S} UTC")
             if snapshot.error:
@@ -148,12 +144,4 @@ def prediction_panel(asset):
             st.caption(f"Coinbase order book · {exchange.get('book_status', 'Unavailable')}")
             if exchange.get("bid") is not None or exchange.get("ask") is not None:
                 st.write(f"Best bid {exchange.get('bid')} · best ask {exchange.get('ask')}")
-    if performance and not dsn:
-        st.info("Prediction history and live performance reports are paused until a prediction ledger is configured.")
-        backtest(report, product)
-    elif performance:
-        st.caption("TradingView marks available historical candles by outcome. "
-                   "Scroll back for earlier candles in the two-day feed window.")
-        render_performance(performance_frame(ledger_rows), failures, asset, now)
-    else:
-        backtest(report, product)
+    backtest(report, product)

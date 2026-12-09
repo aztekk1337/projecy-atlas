@@ -25,3 +25,19 @@ def open_ledger(config, initialize=None):
     if backend == "jsonl":
         return JsonlForecastLog(location)
     return ForecastLog(location, initialize=initialize)
+
+
+def storage_problem(error):
+    """Explain operator actions without exposing paths, credentials or database DSNs."""
+    import errno
+
+    if isinstance(error, OSError):
+        messages = {errno.EACCES: "Storage permission denied. Grant the service user write access.",
+                    errno.EROFS: "Storage is read-only. Mount a writable persistent directory.",
+                    errno.ENOSPC: "Storage is full. Free space on the prediction volume.",
+                    errno.ENOTDIR: "The configured prediction path is not a directory.",
+                    errno.EISDIR: "A prediction journal path points to a directory."}
+        return messages.get(error.errno, "Prediction storage I/O failed. Check the persistent volume.")
+    if isinstance(error, ValueError):
+        return "Prediction journal or forecast data is invalid. Check the collector logs and ledger backup."
+    return "PostgreSQL is unreachable. Check the configured connection or use a persistent JSONL directory."
