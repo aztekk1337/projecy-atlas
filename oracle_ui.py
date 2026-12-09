@@ -1,6 +1,6 @@
 """Oracle read-only research predictions and market display; no contract settlement or execution."""
 import streamlit as st
-from oracle_prediction_ui import activate_recording, prediction_panel
+from oracle_prediction_ui import activate_recording, configured_storage, prediction_panel
 from oracle_feed import ASSETS
 import plotly.graph_objects as go
 
@@ -23,6 +23,15 @@ def preview_chart():
                       yaxis=dict(title="Demo index", range=[99.6,101.8], gridcolor="#382133"),
                       font=dict(color="#e9d6e4"))
     return fig
+
+def recording_status():
+    if not configured_storage():
+        st.caption("Persistent recording is off. Kalshi mathematical forecasts use the official feed.")
+        return
+    problem = activate_recording()
+    if problem:
+        st.warning(problem)
+
 
 def oracle_panel():
     st.html("""<style>
@@ -51,7 +60,6 @@ def oracle_panel():
     <h1 class="oracle-title">ORACLE SCANNER</h1>
     <div class="oracle-sub">Contract-Aware Intelligence</div>
     </div>""")
-    problem = activate_recording()
     st.selectbox("Market", ASSETS, key="oracle_asset")
     with st.expander("Oracle information"):
         st.caption("15-minute Coinbase direction research and read-only Kalshi contract quotes.")
@@ -76,23 +84,26 @@ def oracle_panel():
     else:
         view = st.radio("Oracle view", ["Live chart", "Performance & prediction log", "Model laboratory", "Infrastructure health"],
                         horizontal=True, key="oracle_performance_view")
-        if problem:
-            st.warning(problem)
         if view == "Model laboratory":
+            recording_status()
             from oracle_quant_ui import quant_panel
             quant_panel(asset)
             return
         if view == "Infrastructure health":
+            recording_status()
             from infrastructure_health import infrastructure_panel
             infrastructure_panel(asset)
             return
         mode = st.radio("Forecast mode", ["Kalshi contract", "Coinbase direction research"],
                         horizontal=True, key="oracle_forecast_mode")
         if view == "Performance & prediction log":
+            recording_status()
             from oracle_performance import performance_panel
             performance_panel(asset, mode)
         elif mode == "Kalshi contract":
             from oracle_contract_ui import contract_panel
             contract_panel(asset)
+            recording_status()
         else:
+            recording_status()
             prediction_panel(asset)

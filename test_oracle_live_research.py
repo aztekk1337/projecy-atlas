@@ -38,7 +38,7 @@ class LiveResearchTest(TestCase):
             app = AppTest.from_string("from oracle_contract_ui import contract_panel\ncontract_panel('BTC')").run()
         self.assertFalse(list(app.exception))
         metrics = {m.label: m.value for m in app.metric}
-        self.assertEqual(metrics["Oracle contract YES"], "Unavailable")
+        self.assertNotIn("Validated ML YES", metrics)
         self.assertNotEqual(metrics["Experimental YES"], "96.0%")
         self.assertAlmostEqual(sum(float(metrics[f"Experimental {side}"].rstrip("%"))
                                    for side in ("YES", "NO")), 100, places=1)

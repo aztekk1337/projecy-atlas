@@ -52,70 +52,72 @@ def contract_panel(asset):
     a.metric("Contract countdown", countdown(market["close"], now.timestamp()))
     terms = official_terms(asset, market)
     b.metric("Official price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
-    ticks, model, estimate, identity, archive = [], None, None, None, None
-    problem = "Contract terms or settlement methodology unavailable."
-    stream, diagnostic = reference_connection_status()
-    if terms:
-        if stream:
-            ticks = stream.reference_ticks(terms.index, utc_now())
-            if not ticks:
-                rows = stream.reference_diagnostics(terms.index, utc_now())
-                diagnostic = rows[0]["Status"] if rows else "CF subscription unavailable"
-        problem = f"Official CF Benchmarks · {diagnostic}"
+    ticks = []
+    stream, _ = reference_connection_status()
+    if terms and stream:
+        ticks = stream.reference_ticks(terms.index, utc_now())
     if ticks:
         index = ticks[-1]["price"]
         c.metric("CF index − target", f"{index - float(terms.target):+,.6g} USD")
         st.caption(f"CF Benchmarks {terms.index} · ${index:,.{terms.precision}f} · settlement uses the rounded final-minute average")
-        root = archive_path(setting)
-        if root:
-            try:
-                archive = contract_archive(root)
-                model = contract_model(root, asset, archive)
-                writer = None if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") else archive
-                estimate, identity = publishable(writer, terms, ticks, quote, now, model)
-                problem = ("Waiting for validated historical settlement coverage for this horizon."
-                           if model is None or features(terms, ticks, quote.get("volume_observation"), now)
-                           is not None else "Current authorized index or volume inputs are incomplete.")
-            except (OSError, ValueError):
-                problem = "Contract forecast storage or model is unavailable."
-        else:
-            problem = "Configure shared persistent contract storage to train and record forecasts."
     else:
         c.metric("CF index − target", "Unavailable")
     render_live_math(asset, terms, ticks, quote)
-    st.markdown("##### Validated machine-learning forecast")
-    a, b = st.columns(2)
-    a.metric("Oracle contract YES", f"{estimate:.1%}" if estimate is not None else "Unavailable")
-    b.metric("Oracle contract NO", f"{1 - estimate:.1%}" if estimate is not None else "Unavailable")
+    with st.expander("Validated machine-learning forecast"):
+        if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
+            render_validated_contract(asset, terms, ticks, quote, utc_now())
     bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
     no_bid, no_ask = quote.get("no_bid"), quote.get("no_ask")
     def cents(value):
         return "—" if value is None else f"{100 * value:.1f}¢"
     st.caption(f"Kalshi {quote['status']} · YES {cents(bid)} bid / {cents(ask)} ask · "
                f"NO {cents(no_bid)} bid / {cents(no_ask)} ask")
-    if estimate is None:
-        st.info(problem)
-    else:
-        st.caption(f"{model.version} · {('Recorded checkpoint ' + identity) if identity else 'Live estimate between recorded checkpoints'}")
-        if quote["status"] == "Live" and bid is not None and ask is not None and 0 <= bid <= ask <= 1:
-            midpoint = (bid + ask) / 2
-            spread = estimate - midpoint
-            st.write(f"Oracle YES − Kalshi YES midpoint {spread:+.1%}")
-            if abs(spread) >= .15:
-                st.warning("Large discrepancy. Investigate timing, liquidity, and model calibration.")
     if ticks:
         benchmark_chart(terms, ticks)
     elif terms:
         render_coinbase_experiment(asset, terms)
     with st.expander("CF Benchmarks subscription diagnostics"):
         show_reference_diagnostics(asset)
-    with st.expander("Official settlement rules and validation"):
+    with st.expander("Official settlement rules"):
         st.write(market.get("rules") or "Rules unavailable.")
         st.write(market.get("secondary_rules") or "")
-        if model:
-            st.dataframe(pd.DataFrame.from_dict(model.scores, orient="index"))
-        if archive:
-            st.dataframe(pd.DataFrame(archive.performance(asset)))
+
+
+def render_validated_contract(asset, terms, ticks, quote, now):
+    root = archive_path(setting)
+    if not root:
+        st.caption("The validated model needs a historical validation archive.")
+        return
+    if terms is None or not ticks:
+        st.caption("The validated model needs fresh official index data and verified contract terms.")
+        return
+    try:
+        archive = contract_archive(root)
+        model = contract_model(root, asset, archive)
+        if model is None:
+            st.caption("No validated ML model for this contract horizon yet.")
+            return
+        writer = None if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") else archive
+        estimate, identity = publishable(writer, terms, ticks, quote, now, model)
+        if estimate is None:
+            reason = ("Current official index or volume inputs are incomplete."
+                      if features(terms, ticks, quote.get("volume_observation"), now) is None
+                      else "No validated ML model for this contract horizon yet.")
+            st.caption(reason)
+            return
+        a, b = st.columns(2)
+        a.metric("Validated ML YES", f"{estimate:.1%}")
+        b.metric("Validated ML NO", f"{1 - estimate:.1%}")
+        st.caption(f"{model.version} · " + (f"Recorded checkpoint {identity}" if identity else "Live estimate"))
+        bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
+        if quote["status"] == "Live" and bid is not None and ask is not None and 0 <= bid <= ask <= 1:
+            spread = estimate - (bid + ask) / 2
+            st.write(f"Validated ML YES − Kalshi YES midpoint {spread:+.1%}")
+            if abs(spread) >= .15:
+                st.warning("Large discrepancy. Investigate timing, liquidity, and model calibration.")
+        st.dataframe(pd.DataFrame.from_dict(model.scores, orient="index"))
+    except (OSError, ValueError):
+        st.warning("The validated model or its historical archive is unavailable.")
 
 
 @st.cache_resource
@@ -123,6 +125,15 @@ def temporary_research(webhook):
     from oracle_temporary_research import TemporaryResearch
 
     return TemporaryResearch(webhook)
+
+
+def configured_temporary_research():
+    webhook = setting("ATLAS_DISCORD_WEBHOOK_URL") if server_opt_in("ATLAS_QUANT_DISCORD_AUTHORIZED") else None
+    try:
+        return temporary_research(webhook)
+    except ValueError:
+        st.warning("The research Discord webhook configuration is invalid.")
+        return temporary_research(None)
 
 
 def render_live_math(asset, terms, ticks, quote):
@@ -151,10 +162,11 @@ def render_live_math(asset, terms, ticks, quote):
 
     root = archive_path(setting)
     row = research_row(terms, now, research)
+    remote = setting("ATLAS_ORACLE_HISTORY_URL") and setting("ATLAS_ORACLE_HISTORY_TOKEN")
+    if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") and (root or remote):
+        st.caption("Research checkpoints are recorded by the external collector.")
+        return
     if root:
-        if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR"):
-            st.caption("Research checkpoints are recorded by the external collector.")
-            return
         if row:
             from oracle_quant_ui import quant_archive
             try:
@@ -167,12 +179,7 @@ def render_live_math(asset, terms, ticks, quote):
             st.caption("JSONL records research at contract checkpoints.")
             return
     st.warning("Temporary recording only. The process can lose these records when it sleeps or restarts.")
-    webhook = setting("ATLAS_DISCORD_WEBHOOK_URL") if server_opt_in("ATLAS_QUANT_DISCORD_AUTHORIZED") else None
-    try:
-        temporary = temporary_research(webhook)
-    except ValueError:
-        st.warning("The research Discord webhook configuration is invalid.")
-        temporary = temporary_research(None)
+    temporary = configured_temporary_research()
     session_ids = st.session_state.setdefault("oracle_live_math_session", {})
     if row and row["id"] not in session_ids and temporary.record(row):
         session_ids[row["id"]] = asset

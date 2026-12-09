@@ -73,11 +73,11 @@ def streak(statuses):
     return f"{count} {last.lower()}"
 
 
-def headline(frame):
+def headline(frame, accuracy_label="Lifetime live accuracy"):
     verified = frame.status.isin(STATUSES[:2])
     left, right = st.columns(2)
     accuracy = frame.loc[verified, "status"].eq("Correct").mean()
-    left.metric("Lifetime live accuracy", f"{accuracy:.1%}" if verified.any() else "—")
+    left.metric(accuracy_label, f"{accuracy:.1%}" if verified.any() else "—")
     right.metric("Current streak", streak(frame.status))
 
 
@@ -149,9 +149,12 @@ def render_performance(frame, failures, asset, now):
                                f"oracle-{asset}-collection-failures.csv", "text/csv")
 
 def contract_frame(archive, asset, now):
-    outcomes = archive.settled()
+    return contract_rows_frame(archive.forecasts.values(), archive.settled(), asset, now)
+
+
+def contract_rows_frame(records, outcomes, asset, now):
     rows = []
-    for forecast in archive.forecasts.values():
+    for forecast in records:
         if forecast["asset"] != asset:
             continue
         result = outcomes.get(forecast["ticker"])
@@ -167,19 +170,19 @@ def contract_frame(archive, asset, now):
     return pd.DataFrame(sorted(rows, key=lambda row: row["issued_at"]))
 
 
-def render_contract_performance(frame, asset, now):
-    st.header("ORACLE PERFORMANCE & PREDICTION LOG")
-    st.caption("Kalshi contract checkpoints · Verified against official settlement")
+def render_contract_performance(frame, asset, now, group="Validated ML", bounded=False):
+    st.caption(f"{group} · Kalshi contract checkpoints · Verified against official settlement")
     if frame.empty:
-        st.info(f"No Kalshi contract forecasts recorded for {asset} yet.")
+        st.info(f"No {group.lower()} forecasts recorded for {asset} yet.")
         return
-    headline(frame)
+    headline(frame, "Recorded-window accuracy" if bounded else "Lifetime live accuracy")
     rows = []
     for name, days in WINDOWS.items():
         window = period(frame, now, days)
         counts = window.status.value_counts()
         verified = counts.get("Correct", 0) + counts.get("Incorrect", 0)
-        rows.append({"Window": name, "Total": len(window), **{status: counts.get(status, 0) for status in STATUSES},
+        label = "Available records" if bounded and days is None else name
+        rows.append({"Window": label, "Total": len(window), **{status: counts.get(status, 0) for status in STATUSES},
                      "Accuracy": counts.get("Correct", 0) / verified if verified else None,
                      "Brier": window.brier.mean() if verified else None})
     st.dataframe(pd.DataFrame(rows), hide_index=True,
@@ -202,33 +205,84 @@ def render_contract_performance(frame, asset, now):
         filtered = filtered.loc[fields.apply(lambda column: column.str.contains(query, case=False, regex=False)).any(axis=1)]
     st.dataframe(filtered.tail(500).iloc[::-1], hide_index=True)
     st.download_button("Export matching predictions CSV", filtered.to_csv(index=False),
-                       f"oracle-{asset}-kalshi-predictions.csv", "text/csv")
+                       f"oracle-{asset}-{group.lower().replace(chr(32), chr(45))}.csv", "text/csv")
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def history_snapshot(base, token, asset):
+    from oracle_history_snapshot import read_snapshot
+
+    return read_snapshot(base, token, asset)
+
+
+def kalshi_performance(asset, now):
+    from live_ui import server_opt_in
+    from market_dashboard import setting
+    from oracle_contract_service import archive_path
+    from oracle_contract_ui import configured_temporary_research, contract_archive
+    from oracle_quant_ui import quant_archive
+
+    st.header("ORACLE PERFORMANCE & PREDICTION LOG")
+    group = st.radio("Kalshi prediction records", ["Experimental math", "Validated ML"], horizontal=True)
+    experimental = group == "Experimental math"
+    records, outcomes, bounded = [], {}, False
+    root = archive_path(setting)
+    base, token = setting("ATLAS_ORACLE_HISTORY_URL"), setting("ATLAS_ORACLE_HISTORY_TOKEN")
+    if root:
+        try:
+            archive = contract_archive(root)
+            journal = quant_archive(root).forecasts if experimental else archive.forecasts
+            records, outcomes = journal.values(), archive.settled()
+        except (ValueError, OSError):
+            st.warning("Local prediction history is unavailable.")
+    elif base and token:
+        try:
+            data = history_snapshot(base, token, asset)
+            sample = data["models"]["research" if experimental else "validated"]
+            records, outcomes = sample["rows"], sample["outcomes"]
+            bounded = True
+            st.caption(f"Remote JSONL snapshot · Latest {data['limit']:,} records per model group and asset. Totals cover this window.")
+        except (ValueError, OSError, TypeError, KeyError):
+            st.warning("Remote prediction history is unavailable. Check the history endpoint and authorization.")
+    elif base or token:
+        st.warning("Remote history requires both its HTTPS URL and shared token.")
+    elif not experimental:
+        st.caption("The validated model history needs a local or remote validation archive.")
+    if experimental and server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
+        transient, settled = configured_temporary_research().history(asset)
+        if transient:
+            bounded = True
+            st.warning("Includes temporary records that can disappear when the app restarts.")
+            indexed = {row["id"]: row for row in transient}
+            indexed.update({row["id"]: row for row in records})
+            records = list(indexed.values())
+            outcomes = {**settled, **outcomes}
+    frame = contract_rows_frame(records, outcomes, asset, now)
+    if experimental and not frame.empty:
+        versions = frame.model_version.drop_duplicates().iloc[::-1].tolist()
+        version = st.selectbox("Research model version", versions)
+        frame = frame.loc[frame.model_version.eq(version)]
+    render_contract_performance(frame, asset, now, group, bounded)
 
 
 def performance_panel(asset, mode):
     import psycopg
 
-    from market_dashboard import setting
-    from oracle_contract_service import archive_path
-    from oracle_contract_ui import contract_archive
     from oracle_prediction_ui import configured_storage, prediction_log
     from oracle_storage import storage_problem
 
     now = pd.Timestamp.now(tz="UTC")
     st.button("Refresh prediction log")
+    if mode == "Kalshi contract":
+        kalshi_performance(asset, now)
+        return
     try:
-        if mode == "Kalshi contract":
-            root = archive_path(setting)
-            if root:
-                render_contract_performance(contract_frame(contract_archive(root), asset, now), asset, now)
-                return
-        else:
-            config = configured_storage()
-            if config:
-                log = prediction_log(config)
-                render_performance(performance_frame(log.history(asset)), log.failures(asset), asset, now)
-                return
+        config = configured_storage()
+        if config:
+            log = prediction_log(config)
+            render_performance(performance_frame(log.history(asset)), log.failures(asset), asset, now)
+            return
     except (psycopg.Error, OSError, ValueError) as error:
         st.error(storage_problem(error))
         return
-    st.info("Prediction log requires a persistent writable ATLAS_ORACLE_DATA_DIR.")
+    st.info("Coinbase prediction history requires a persistent ledger.")
