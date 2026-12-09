@@ -178,19 +178,35 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
     low, high = simulation["simulation_probability_interval"]
     st.caption(f"Student-t Monte Carlo YES {p:.1%} · NO {1-p:.1%} · "
                f"simulation sampling interval {low:.1%}–{high:.1%}")
+    # Classify the displayed probability so a rounded 55.0% agrees with its label.
     def direction(value):
-        return "YES" if value >= .55 else "NO" if value <= .45 else "NEUTRAL"
+        percent = round(100 * value, 1)
+        return "YES" if percent >= 55 else "NO" if percent <= 45 else "NEUTRAL"
 
     outcome = direction(gaussian)
-    st.write(f"Most likely settlement · **{outcome}**")
+    displayed = round(100 * gaussian, 1)
+    if outcome == "NEUTRAL":
+        lean = "YES" if displayed > 50 else "NO" if displayed < 50 else None
+        st.write(f"Experimental lean · **{lean}** · Low confidence" if lean else
+                 "Experimental lean · **Even odds**")
+        st.caption("Signal stays neutral until either outcome reaches 55%. "
+                   "With more time remaining, the possible settlement range is wider.")
+    else:
+        st.write(f"Most likely settlement · **{outcome}**")
     st.caption(f"Data quality · Fresh official CF Benchmarks · Model agreement · "
                f"{'Agree' if outcome == direction(p) else 'Disagree'} · "
                f"EWMA volatility {research['sigma_dollars_per_sqrt_second']:.4g} USD/√s")
-    if abs(gaussian - .5) < .05:
-        st.caption("Probability is near 50%. Directional confidence is low.")
     bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
-    if quote["status"] == "Live" and bid is not None and ask is not None and 0 <= bid <= ask <= 1:
-        st.caption(f"Kalshi market midpoint {(bid + ask) / 2:.1%} · A quote benchmark")
+    observation = quote.get("event") or {}
+    source, received = observation.get("source"), observation.get("received")
+    if (quote.get("status") == "Live" and (quote.get("contract") or {}).get("ticker") == terms.ticker
+            and source is not None and received is not None
+            and now.timestamp() - 3 <= source <= received <= now.timestamp()
+            and bid is not None and ask is not None and 0 <= bid <= ask <= 1):
+        midpoint = (bid + ask) / 2
+        difference = 100 * (gaussian - midpoint)
+        st.caption(f"Kalshi YES midpoint {midpoint:.1%} · Oracle YES difference {difference:+.1f} percentage points. "
+                   "Research comparison only.")
     with st.expander("Uncertainty and feed timing"):
         event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
         st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "

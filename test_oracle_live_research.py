@@ -44,6 +44,32 @@ class LiveResearchTest(TestCase):
                                    for side in ("YES", "NO")), 100, places=1)
         self.assertTrue(any("Student-t Monte Carlo" in caption.value for caption in app.caption))
 
+    def test_early_contract_shows_weak_lean_and_fresh_market_comparison(self):
+        now = self.terms.closes - timedelta(minutes=14)
+        at = now.timestamp()
+        quote = {"contract": self.market, "status": "Live", "yes_bid": .52, "yes_ask": .54,
+                 "event": {"source": at - .5, "received": at - .25}}
+        fixture = ("from oracle_contract_ui import contract_panel\ncontract_panel('BTC')")
+        stream = Mock()
+        ticks = self.ticks(now)
+        ticks[-1]["price"] += 1.2
+        stream.reference_ticks.return_value = ticks
+        stream.reference_diagnostics.return_value = [{"Channel": "cfbenchmarks_value", "Status": "Live"}]
+        with patch("oracle_contract_ui.utc_now", return_value=now), \
+             patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.reference_connection_status", return_value=(stream, "Live")), \
+             patch("oracle_contract_ui.server_opt_in", return_value=False), \
+             patch("oracle_contract_ui.benchmark_chart"):
+            app = AppTest.from_string(fixture).run()
+            self.assertFalse(list(app.exception))
+            yes = float(next(m.value for m in app.metric if m.label == "Experimental YES").rstrip("%"))
+            self.assertTrue(50 < yes < 55, yes)
+            self.assertTrue(any("Experimental lean · **YES**" in item.value for item in app.markdown))
+            self.assertTrue(any("Oracle YES difference" in item.value for item in app.caption))
+            quote["event"]["source"] = at - 4
+            app.run()
+            self.assertFalse(any("Oracle YES difference" in item.value for item in app.caption))
+
     def test_final_minute_uses_verified_partial_count_and_preserves_abstention(self):
         now = self.terms.closes - timedelta(seconds=15)
         ticks = self.ticks(now)
