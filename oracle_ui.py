@@ -48,7 +48,7 @@ def oracle_panel():
     <div class="oracle-hero">
     <div class="oracle-seal" aria-hidden="true"></div>
     <div class="oracle-overline">CRIMSON PROTOCOL</div>
-    <div class="oracle-title">ORACLE V2</div>
+    <h1 class="oracle-title">ORACLE SCANNER</h1>
     <div class="oracle-sub">Contract-Aware Intelligence</div>
     </div>""")
     st.selectbox("Market", ASSETS, key="oracle_asset")

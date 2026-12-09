@@ -136,7 +136,6 @@ class OracleIntegrationTests(unittest.TestCase):
              patch("oracle_prediction_ui.start_collector") as collector, \
              patch("oracle_prediction_ui.live_chart") as chart:
             app = AppTest.from_file("app.py", default_timeout=30).run()
-            app.radio(key="atlas_module").set_value("ORACLE").run()
             app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
             self.assertFalse(list(app.exception))
             self.assertTrue(any("Unrecorded forecast" in item.proto.body for item in app.get("html")))
@@ -183,7 +182,6 @@ class OracleIntegrationTests(unittest.TestCase):
                  "status": "Live", "price": 100., "event": None}), \
              patch("oracle_prediction_ui.live_chart") as chart:
             app = AppTest.from_file("app.py", default_timeout=30).run()
-            app.radio(key="atlas_module").set_value("ORACLE").run()
             app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertTrue(any("Confidence" in item.proto.body for item in app.get("html")))
