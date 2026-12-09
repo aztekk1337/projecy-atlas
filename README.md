@@ -34,6 +34,7 @@ Shared responsive styles target phone widths up to 700 px, with three compact mo
 See [Oracle V2 contract mode](infra/oracle-v2.md) for settlement alignment, historical validation, and Discord deployment.
 See [Quant V3 research](infra/quant-v3.md) for opt-in collection, local JSONL deployment, and holdout evaluation.
 See [Kalshi-first production activation](infra/production-activation.md) for entitlement checks and persistent local recording.
+See [Dedicated Oracle verification and audit](infra/dedicated-oracle.md) for production checks, Discord diagnostics, and the accuracy export.
 
 ## Oracle crypto research
 

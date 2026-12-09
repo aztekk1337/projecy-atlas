@@ -53,7 +53,7 @@ def post(url, embed, opener=None):
                 message = answer.get("id") if isinstance(answer, dict) else None
             except (OSError, ValueError):
                 message = None
-            return "sent", cooldown, message
+            return ("sent" if isinstance(message, str) and message.isdigit() else "uncertain"), cooldown, message
     except HTTPError as error:
         with error:
             if error.code == 429:
@@ -107,7 +107,9 @@ class Outbox:
                 state = self.delivery.entries.get(key, {})
                 status = state.get("status")
                 if status == "inflight":
-                    self.delivery.append(stream, key, {**state, "status": "uncertain"})
+                    receipt = {**state, "status": "uncertain", "updated_at": now}
+                    self.delivery.append(stream, key, receipt)
+                    self.delivery.append(stream, "$last_failure", receipt)
                     self.pending.pop(key)
                     continue
                 if status not in (None, "retry"):
@@ -116,14 +118,15 @@ class Outbox:
                 if state.get("after", 0) > now:
                     continue
                 attempt = state.get("attempt", 0) + 1
-                self.delivery.append(stream, key, {"status": "inflight", "attempt": attempt})
+                self.delivery.append(stream, key, {"status": "inflight", "attempt": attempt, "updated_at": now})
                 outcome, retry, message_id = self.sender(self.url, event["embed"])
                 cooldown = retry
                 if outcome == "retry":
                     retry = max(retry, min(300, 2 ** min(attempt, 8)))
-                self.delivery.append(stream, key, {"status": outcome, "attempt": attempt,
-                                                    "after": self.clock() + retry,
-                                                    "message_id": message_id})
+                receipt = {"status": outcome, "attempt": attempt, "after": self.clock() + retry,
+                           "updated_at": self.clock(), "message_id": message_id}
+                self.delivery.append(stream, key, receipt)
+                self.delivery.append(stream, "$last_success" if outcome == "sent" else "$last_failure", receipt)
                 if outcome != "retry":
                     self.pending.pop(key)
                 if cooldown:
@@ -132,3 +135,18 @@ class Outbox:
                 limit -= 1
                 if limit == 0:
                     break
+
+
+def delivery_health(root):
+    events = Journal(root / "discord-outbox.jsonl")
+    delivery = Journal(root / "discord-delivery.jsonl")
+    with delivery.open(), events.open():
+        states = [delivery.entries.get(key, {}) for key in events.keys]
+        successes = [row for row in states if row.get("status") == "sent" and row.get("updated_at") is not None]
+        failures = [row for row in states if row.get("status") in ("retry", "rejected", "uncertain")
+                    and row.get("updated_at") is not None]
+        latest = lambda records: max(records, key=lambda row: row["updated_at"], default=None)
+        return {"pending": sum(row.get("status") in (None, "retry", "inflight") for row in states),
+                "uncertain": sum(row.get("status") == "uncertain" for row in states),
+                "success": delivery.entries.get("$last_success") or latest(successes),
+                "failure": delivery.entries.get("$last_failure") or latest(failures)}

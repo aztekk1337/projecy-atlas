@@ -29,7 +29,7 @@ st.html("""
 </style>
 """)
 apply_mobile_styles()
-oracle_panel()
+oracle_panel(production=True)
 
 
 @st.cache_data
@@ -48,3 +48,21 @@ def deployed_revision():
 
 revision = deployed_revision()
 st.caption(f"Build commit {revision}" if revision else "Build commit unavailable")
+
+
+@st.cache_data
+def deployed_branch():
+    branch = os.environ.get("ATLAS_BUILD_REF", "")
+    if not branch:
+        try:
+            branch = subprocess.check_output(
+                ["git", "symbolic-ref", "--quiet", "--short", "HEAD"],
+                cwd=Path(__file__).resolve().parent, stderr=subprocess.DEVNULL, text=True, timeout=2,
+            ).strip()
+        except (OSError, subprocess.SubprocessError):
+            return None
+    return branch if re.fullmatch(r"[a-zA-Z0-9._/-]{1,100}", branch) else None
+
+
+branch = deployed_branch()
+st.caption(f"Build branch {branch}" if branch else "Build branch unavailable")

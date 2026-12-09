@@ -61,14 +61,17 @@ def research_event(row, outcome=None, volatile=False):
     body = (f"**{row['ticker']}** · {row['checkpoint']}m checkpoint\n"
             f"Experimental Gaussian YES {p:.1%} · NO {1 - p:.1%}\n"
             f"CF Benchmarks {row['index']} · target {row['target']} USD · model {row['model_version']}\n"
-            f"Issued {utc(row['as_of']).isoformat()} · close {row['close']}")
+            f"Issued {utc(row['as_of']).isoformat()} · close {row['close']}\nPrediction ID {row['id']}")
     if simulation := row.get("simulation"):
         q = simulation["probability_yes"]
         body += f"\nStudent-t Monte Carlo YES {q:.1%} · NO {1-q:.1%}"
     if volatile:
         body += "\nTemporary record. A process restart can interrupt tracking."
     if outcome:
-        body += f"\nOfficial Kalshi {outcome['result'].upper()} · settlement index {outcome['settlement_index']} USD"
+        actual = outcome["result"] == "yes"
+        judgment = ("Neutral" if .45 < p < .55 else "Correct" if (p >= .55) == actual else "Incorrect")
+        body += (f"\nOfficial Kalshi {outcome['result'].upper()} · settlement index {outcome['settlement_index']} USD"
+                 f" · {judgment}")
     title = "Oracle math research · Verified result" if outcome else "Oracle math research · Experimental forecast"
     return event_id, embed(title, body, event_id, GOLD, outcome["settled_at"] if outcome else row["as_of"])
 
@@ -114,12 +117,15 @@ def kalshi_service(get=os.environ.get):
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
         self.contracts = contracts
         self.research = research
+        self.legacy = legacy
+        self.started = time.monotonic()
+        self.next_health = 0.
         self.state = Journal(root / "discord-state.jsonl")
         self.outbox = Outbox(root, url)
         # The initial cursor is written before the collector starts issuing forecasts.
@@ -156,7 +162,7 @@ class Publisher:
             body = (f"**{forecast['ticker']}** · {forecast['checkpoint']}m checkpoint\n"
                     f"Official target ${forecast['target']} · closes {forecast['close']}\n"
                     f"YES {p:.1%} · NO {1-p:.1%} · {forecast['index']}\n"
-                    f"Issued {forecast['as_of']} · model `{forecast['model_version']}`")
+                    f"Issued {forecast['as_of']} · model `{forecast['model_version']}`\nPrediction ID {key}")
             self.notify("kalshi-prediction:" + key, "Oracle V2 · Kalshi contract prediction",
                         body, CRIMSON, forecast["as_of"])
             if result:
@@ -164,7 +170,7 @@ class Publisher:
                 correct = (p >= .5) == actual_yes
                 self.notify("kalshi-result:" + key,
                             f"Oracle V2 · Official Kalshi {result['result'].upper()}",
-                            body + f"\nOfficial settlement index ${result['settlement_index']}",
+                            body + f"\nOfficial settlement index ${result['settlement_index']} · {'Correct' if correct else 'Incorrect'}",
                             GREEN if correct else RED, result["settled_at"])
 
     def publish_research(self):
@@ -206,8 +212,12 @@ class Publisher:
             return
         outcomes = self.contracts.settled()
         lines = []
-        for label, journal in (("Production", self.contracts.forecasts),
-                               ("Experimental Coinbase proxy", self.contracts.experiments)):
+        groups = [("Validated ML", self.contracts.forecasts)]
+        if self.research:
+            groups.append(("Experimental CF math", self.research.forecasts))
+        if self.legacy:
+            groups.append(("Experimental Coinbase proxy", self.contracts.experiments))
+        for label, journal in groups:
             forecasts = journal.values()
             if not forecasts:
                 continue
@@ -251,7 +261,7 @@ class Publisher:
 
     def market_alerts(self, now):
         for asset in ASSETS:
-            snapshot = self.feed.latest(asset) if self.feed else None
+            snapshot = self.feed.latest(asset) if self.feed and self.legacy else None
             self.feed_status("Coinbase " + asset, not snapshot.error and snapshot.fresh(now)
                              if snapshot is not None else None, now)
             if self.kalshi is None:
@@ -301,18 +311,37 @@ class Publisher:
             self.notify("bloodhunt:" + latest["at"], "BLOODHUNT · paper scan", body, CRIMSON, now)
         self.state.put("bloodhunt", latest, replace=True)
 
+    def collector_alerts(self, now):
+        if time.monotonic() < self.next_health or time.monotonic() - self.started < 90:
+            return
+        self.next_health = time.monotonic() + 60
+        workers, _ = self.ledger.health()
+        self.feed_status("Oracle collector heartbeat", any(
+            0 <= (now - utc(row["heartbeat_at"])).total_seconds() < 90 for row in workers), now)
+        if self.kalshi and hasattr(self.kalshi, "reference_diagnostics"):
+            from oracle_contract_data import INDICES
+            from oracle_reference import CHANNEL
+
+            for asset, index in INDICES.items():
+                primary = next((row for row in self.kalshi.reference_diagnostics(index, now)
+                                if row["Channel"] == CHANNEL), None)
+                if primary:
+                    self.feed_status(f"CF Benchmarks {asset}", primary["Status"] == "Live", now)
+
     def run(self):
         while True:
             try:
                 now = utc_now()
-                self.publish_forecasts(now)
                 self.publish_contracts()
                 self.publish_research()
-                self.publish_experiments()
                 self.publish_kalshi_report(now)
-                self.publish_report(now)
                 self.market_alerts(now)
-                self.bloodhunt_alerts(now)
+                self.collector_alerts(now)
+                if self.legacy:
+                    self.publish_forecasts(now)
+                    self.publish_experiments()
+                    self.publish_report(now)
+                    self.bloodhunt_alerts(now)
                 self.outbox.flush()
                 self.state.put("publisher", {"at": now, "status": "Active"}, replace=True)
             except (psycopg.Error, OSError, ValueError, TypeError) as exc:

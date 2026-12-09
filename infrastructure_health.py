@@ -19,9 +19,12 @@ def format_uptime(seconds):
     return f"{days}d {remainder // 60}h {remainder % 60}m"
 
 
-def health_rows(asset):
+def health_rows(asset, kalshi_only=False):
     rows = []
-    for venue, quote in (("Coinbase", exchange_quote(asset)), ("Kalshi", contract_quote(asset))):
+    venues = [("Kalshi", contract_quote(asset))]
+    if not kalshi_only:
+        venues.insert(0, ("Coinbase", exchange_quote(asset)))
+    for venue, quote in venues:
         latency = quote.get("latency", {})
         rows.append({"Venue": venue, "Status": quote["status"], "Last received": timing(quote) or "—",
                      "Samples": latency.get("samples", 0), "Median (ms)": latency.get("median_ms"),
@@ -29,9 +32,9 @@ def health_rows(asset):
     return rows
 
 
-def infrastructure_panel(asset):
+def infrastructure_panel(asset, kalshi_only=False):
     st.subheader("Infrastructure health")
-    st.dataframe(pd.DataFrame(health_rows(asset)), hide_index=True)
+    st.dataframe(pd.DataFrame(health_rows(asset, kalshi_only)), hide_index=True)
     st.caption("Exchange event to server receipt. Up to 512 samples per venue and asset, "
                "since the current connection opened. P95 uses nearest rank.")
     from oracle_contract_ui import show_reference_diagnostics
@@ -94,12 +97,21 @@ def discord_health():
             st.write(f"Discord publisher · {'Active' if age < 90 else 'Heartbeat stale'}")
         else:
             st.info("Discord publisher heartbeat unavailable. Check the collector's webhook and shared state directory.")
-        if root and Path(root, "discord-delivery.jsonl").is_file():
-            delivery = Journal(Path(root, "discord-delivery.jsonl"))
-            with delivery.open():
-                statuses = [row.get("status") for row in delivery.entries.values()]
-            st.caption(f"Discord deliveries · {statuses.count('sent')} sent · {statuses.count('retry')} retrying · "
-                       f"{statuses.count('rejected')} rejected · {statuses.count('uncertain')} uncertain")
+        if root and Path(root, "discord-outbox.jsonl").is_file():
+            from discord_delivery import delivery_health
+
+            delivery = delivery_health(Path(root))
+            a, b = st.columns(2)
+            a.metric("Pending Discord notifications", delivery["pending"])
+            b.metric("Uncertain Discord deliveries", delivery["uncertain"])
+            for label, result in (("Last successful delivery", delivery["success"]),
+                                  ("Last failed delivery", delivery["failure"])):
+                if result is None:
+                    st.caption(f"{label} · No timestamped receipt")
+                else:
+                    at = datetime.fromtimestamp(result["updated_at"], timezone.utc)
+                    receipt = result.get("message_id") or result["status"]
+                    st.caption(f"{label} · {at:%Y-%m-%d %H:%M:%S UTC} · {receipt}")
         if not url:
             st.caption("ATLAS_DISCORD_WEBHOOK_URL is absent from this dashboard. An external collector can hold its own secret.")
         enabled = bool(url and root and server_opt_in("ATLAS_DISCORD_ALLOW_TEST"))
@@ -112,11 +124,11 @@ def discord_health():
                     st.info("Discord test is cooling down. Try again later.")
                     return
                 attempt.append(stream, "last", {"at": now})
-            status, cooldown, _ = post(url, embed("Atlas · Discord connection test",
+            status, cooldown, message_id = post(url, embed("Atlas · Discord connection test",
                                                        "Test requested from Infrastructure health.", "connection-test"))
-            attempt.put("last", {"at": now, "cooldown": max(60, cooldown)}, replace=True)
+            attempt.put("last", {"at": now, "cooldown": max(60, cooldown), "status": status, "message_id": message_id}, replace=True)
             if status == "sent":
-                st.success("Discord accepted the test message.")
+                st.success(f"Discord accepted the diagnostic. Message ID {message_id}.")
             elif status == "retry":
                 st.warning("Discord did not accept the test yet. Rate limit or network retry is required.")
             elif status == "rejected":

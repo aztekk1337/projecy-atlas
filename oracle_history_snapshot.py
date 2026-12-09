@@ -17,7 +17,7 @@ from oracle_quant_capture import QuantArchive
 MAX_BYTES = 2_000_000
 LIMIT = 1000
 FIELDS = ("id", "asset", "ticker", "as_of", "close", "probability_yes", "model_version",
-          "checkpoint", "target", "source", "index")
+          "checkpoint", "target", "source", "index", "market_midpoint", "reference_price")
 
 
 def snapshot(root, asset):

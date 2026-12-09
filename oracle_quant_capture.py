@@ -2,18 +2,40 @@
 
 from pathlib import Path
 
-from oracle_contract_model import CHECKPOINTS, checkpoint
+from oracle_contract_model import CHECKPOINTS
 from oracle_jsonl import Journal
 from oracle_quant_adapter import LIVE_VERSION, live_forecast
 
+RESEARCH_CHECKPOINTS = (*CHECKPOINTS[:3], 3, 1, .5)
 
-def research_row(terms, now, estimate):
-    level = checkpoint((terms.closes - now).total_seconds())
-    if level not in CHECKPOINTS:
+def research_checkpoint(seconds):
+    return next((horizon for horizon in RESEARCH_CHECKPOINTS if 0 <= horizon * 60 - seconds < 15), None)
+
+
+def research_row(terms, now, estimate, quote=None):
+    level = research_checkpoint((terms.closes - now).total_seconds())
+    if level not in RESEARCH_CHECKPOINTS:
         return None
+    quote = quote or {}
+    market = quote.get("research_book")
+    observed = quote.get("event") or {}
+    bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
+    at = now.timestamp()
+    matching = (quote.get("contract") or {}).get("ticker") == terms.ticker
+    fresh = (quote.get("status") == "Live" and matching
+             and observed.get("source") is not None and observed.get("received") is not None
+             and at - 3 <= observed["source"] <= observed["received"] <= at
+             and bid is not None and ask is not None and 0 <= bid <= ask <= 1)
+    midpoint = ((bid + ask) / 2 if fresh else
+                market["mid"] if matching and market and at - 3 <= market["source"] <= market["received"] <= at
+                else None)
     return {**terms.as_record(), **estimate, "id": f"{terms.ticker}:{level}m:{LIVE_VERSION}",
             "checkpoint": level, "as_of": now, "model_version": LIVE_VERSION,
-            "source": "Authorized CF Benchmarks"}
+            "source": "Authorized CF Benchmarks", "market_midpoint": midpoint,
+            "market_yes_bid": bid if fresh else None, "market_yes_ask": ask if fresh else None,
+            "market_no_bid": quote.get("no_bid") if fresh else None,
+            "market_no_ask": quote.get("no_ask") if fresh else None}
+
 
 
 class QuantArchive:
@@ -24,22 +46,19 @@ class QuantArchive:
         self.quotes = Journal(root / "quant-book-samples.jsonl")
 
     def record(self, terms, ticks, quote, now, champion=None):
-        if checkpoint((terms.closes - now).total_seconds()) not in CHECKPOINTS:
+        if research_checkpoint((terms.closes - now).total_seconds()) is None:
             return
         estimate = live_forecast(terms, ticks, now)
         self.record_estimate(terms, quote, now, estimate, champion)
 
     def record_estimate(self, terms, quote, now, estimate, champion=None):
-        row = research_row(terms, now, estimate)
+        row = research_row(terms, now, estimate, quote)
         if row is None:
             return
         if estimate["status"] != "research_only_unvalidated":
             self.coverage.put(row["id"], row)
             return
-        market = quote.get("research_book")
-        clean_quote = market and market["received"] <= now.timestamp()
-        self.forecasts.put(row["id"], {**row, "champion_probability": champion,
-                                       "market_midpoint": market["mid"] if clean_quote else None})
+        self.forecasts.put(row["id"], {**row, "champion_probability": champion})
 
     def record_quote(self, terms, quote, ticks, now, champion, estimate_at):
         book = quote.get("research_book")

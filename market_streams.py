@@ -293,6 +293,13 @@ class KalshiStream(MarketSocket):
         with self.lock:
             self.discovery_retry_at = max(self.discovery_retry_at, time.monotonic() + retry_after(retry))
 
+    @staticmethod
+    def is_open(row, now):
+        if not row:
+            return False
+        opened, closes = timestamp(row.get("open")), timestamp(row.get("close"))
+        return bool(opened and closes and opened.timestamp() <= now < closes.timestamp())
+
     def discover_contracts(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             while not self.stop.is_set():
@@ -308,7 +315,7 @@ class KalshiStream(MarketSocket):
                         self.discovery_error[asset] = error
                         if not error:
                             row = next((row for row in markets if row["ticker"] not in self.inactive
-                                        and timestamp(row["close"]).timestamp() > now), None)
+                                        and self.is_open(row, now)), None)
                             self.contracts[asset] = row
                         row = self.contracts.get(asset)
                         if row:
@@ -324,8 +331,7 @@ class KalshiStream(MarketSocket):
         now = time.time()
         with self.lock:
             return {row["ticker"] for row in self.contracts.values()
-                    if row and timestamp(row["close"]).timestamp() > now
-                    and row["ticker"] not in self.inactive}
+                    if self.is_open(row, now) and row["ticker"] not in self.inactive}
 
     def session(self, socket):
         command_id = 0
@@ -502,7 +508,7 @@ class KalshiStream(MarketSocket):
         now = time.time() if now is None else now
         with self.lock:
             contract = self.contracts.get(asset)
-            if not contract or contract["ticker"] in self.inactive or timestamp(contract["close"]).timestamp() <= now:
+            if not self.is_open(contract, now) or contract["ticker"] in self.inactive:
                 return {"contract": None, "status": "Connecting" if self.connected else "Disconnected",
                         "error": self.error or self.discovery_error.get(asset, "")}
             ticker = contract["ticker"]
@@ -526,6 +532,10 @@ class KalshiStream(MarketSocket):
             prices = {k: float(v) if v is not None and 0 <= v <= 1 else None
                       for k, v in (("yes_bid", yes_bid), ("yes_ask", yes_ask),
                                    ("no_bid", no_bid), ("no_ask", no_ask))}
+            depth = None
+            if book and yes and no and health(self.connected, book, now) == "Live":
+                depth = {side: float(sum(levels[key] for key in sorted(levels, reverse=True)[:5]))
+                         for side, levels in (("yes", yes), ("no", no))}
             raw_volume = decimal(quote["value"].get("volume_fp")) if quote else None
             volume = ({"volume": float(raw_volume), "source": quote["source"], "received": quote["received"]}
                       if raw_volume is not None and raw_volume >= 0 and self.connected else None)
@@ -541,5 +551,5 @@ class KalshiStream(MarketSocket):
                                  "largest_observed_trade_5s": max(map(abs, trades)) if trades else None})
             return {"contract": dict(contract), "status": status, "event": observation,
                     "research_book": research,
-                    "volume_observation": volume,
+                    "volume_observation": volume, "depth_5": depth,
                     "trade": self.trades.get(ticker), "error": self.error, **prices}

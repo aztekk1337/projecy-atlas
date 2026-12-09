@@ -137,7 +137,7 @@ class OracleIntegrationTests(unittest.TestCase):
              patch("oracle_prediction_ui.prediction_log") as ledger, \
              patch("oracle_prediction_ui.start_collector") as collector, \
              patch("oracle_prediction_ui.live_chart") as chart:
-            app = AppTest.from_file("app.py", default_timeout=30).run()
+            app = AppTest.from_string("from oracle_ui import oracle_panel\noracle_panel()", default_timeout=30).run()
             app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
             self.assertFalse(list(app.exception))
             self.assertTrue(any("Preview only" in item.proto.body for item in app.get("html")))
@@ -175,7 +175,7 @@ class OracleIntegrationTests(unittest.TestCase):
                                            "ATLAS_COINBASE_AUTHORIZED": "false",
                                            "ATLAS_KALSHI_AUTHORIZED": "false"}), \
                  patch("oracle_prediction_ui.live_chart") as chart:
-                app = AppTest.from_file("app.py", default_timeout=30).run()
+                app = AppTest.from_string("from oracle_ui import oracle_panel\noracle_panel()", default_timeout=30).run()
                 app.radio(key="oracle_performance_view").set_value("Performance & prediction log").run()
                 app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
                 self.assertFalse(list(app.exception), [error.message for error in app.exception])
@@ -217,7 +217,7 @@ class OracleIntegrationTests(unittest.TestCase):
              patch("oracle_prediction_ui.exchange_quote", return_value={
                  "status": "Live", "price": 100., "event": None}), \
              patch("oracle_prediction_ui.live_chart") as chart:
-            app = AppTest.from_file("app.py", default_timeout=30).run()
+            app = AppTest.from_string("from oracle_ui import oracle_panel\noracle_panel()", default_timeout=30).run()
             app.radio(key="oracle_forecast_mode").set_value("Coinbase direction research").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertTrue(any("Confidence" in item.proto.body for item in app.get("html")))

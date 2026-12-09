@@ -166,7 +166,8 @@ def timed_settlement(spot, strike, sigma, precision, waiting, observed_sum,
     if not simulate:
         return gaussian_estimate, None
     # Fixed random seed avoids UI noise when revisiting the same input.
-    innovations = np.random.default_rng(42).standard_t(5, (paths, n)) * math.sqrt(3 / 5)
+    rng = np.random.default_rng(42)
+    innovations = rng.standard_t(5, (paths, n)) * math.sqrt(3 / 5)
     values = mean + np.sum(innovations * weights, axis=1)
     wins = int(np.count_nonzero(values >= threshold))
     probability = wins / paths
@@ -174,5 +175,7 @@ def timed_settlement(spot, strike, sigma, precision, waiting, observed_sum,
     scale = 1 + z * z / paths
     center = (probability + z * z / (2 * paths)) / scale
     radius = z * math.sqrt(probability * (1 - probability) / paths + z * z / (4 * paths * paths)) / scale
+    normal = mean + np.sum(rng.standard_normal((paths, n)) * weights, axis=1)
     return gaussian_estimate, {"probability_yes": probability, "paths": paths,
+                               "gaussian_probability_yes": float(np.mean(normal >= threshold)),
                                "simulation_probability_interval": [max(0., center - radius), min(1., center + radius)]}

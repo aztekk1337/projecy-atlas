@@ -62,7 +62,7 @@ class MarketStreamTests(unittest.TestCase):
         now = time.time()
         ticker = "KXBTC15M-FIXTURE"
         closes = datetime.fromtimestamp(now + 60, timezone.utc).isoformat()
-        stream.contracts["BTC"] = {"ticker": ticker, "close": closes}
+        stream.contracts["BTC"] = {"ticker": ticker, "open": datetime.fromtimestamp(now - 60, timezone.utc).isoformat(), "close": closes}
         stream.connected = True
         stream.apply({"type": "orderbook_snapshot", "sid": 3, "seq": 10,
                       "msg": {"market_ticker": ticker, "yes_dollars_fp": [[".20", "2"]],
