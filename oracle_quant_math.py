@@ -145,3 +145,34 @@ def probability_sensitivity(spot, strike, seconds, observed=0, observed_sum=0.,
     standardized = (estimate.mean - threshold) / estimate.sd
     density = math.exp(-.5 * standardized ** 2) / math.sqrt(2 * math.pi)
     return density * estimate.remaining / (60 * estimate.sd)
+
+
+def timed_settlement(spot, strike, sigma, precision, waiting, observed_sum,
+                     simulate=True, paths=2048):
+    """Conditional arithmetic Brownian research on the remaining official grid."""
+    times = np.asarray(waiting, dtype=float)
+    n = len(times)
+    # Reuse the production research input validation for strike precision and partial sum.
+    _, threshold = _inputs(spot, strike, n, 60 - n, observed_sum, sigma, precision, 0.)
+    dt = np.diff(times, prepend=0.)
+    if not np.isfinite(dt).all() or np.any(dt <= 0):
+        raise ValueError("remaining official observations must have positive elapsed times")
+    weights = sigma * np.sqrt(dt) * np.arange(n, 0, -1) / 60
+    mean = (observed_sum + n * spot) / 60
+    sd = float(np.linalg.norm(weights))
+    p = .5 * math.erfc((threshold - mean) / (math.sqrt(2) * sd))
+    gaussian_estimate = Estimate(p, mean, sd, mean - 1.6448536269514722 * sd,
+                                 mean + 1.6448536269514722 * sd, n, (60 * strike - observed_sum) / n)
+    if not simulate:
+        return gaussian_estimate, None
+    # Fixed random seed avoids UI noise when revisiting the same input.
+    innovations = np.random.default_rng(42).standard_t(5, (paths, n)) * math.sqrt(3 / 5)
+    values = mean + np.sum(innovations * weights, axis=1)
+    wins = int(np.count_nonzero(values >= threshold))
+    probability = wins / paths
+    z = 1.959963984540054
+    scale = 1 + z * z / paths
+    center = (probability + z * z / (2 * paths)) / scale
+    radius = z * math.sqrt(probability * (1 - probability) / paths + z * z / (4 * paths * paths)) / scale
+    return gaussian_estimate, {"probability_yes": probability, "paths": paths,
+                               "simulation_probability_interval": [max(0., center - radius), min(1., center + radius)]}

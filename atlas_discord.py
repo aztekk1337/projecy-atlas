@@ -54,6 +54,25 @@ def forecast_event(row, resolved=False):
     return event_id, embed("Oracle · Coinbase direction research forecast", body, event_id, CRIMSON, row["recorded_at"])
 
 
+def research_event(row, outcome=None, volatile=False):
+    key = "cf-math-result:" if outcome else "cf-math-prediction:"
+    event_id = key + row["id"]
+    p = row["probability_yes"]
+    body = (f"**{row['ticker']}** · {row['checkpoint']}m checkpoint\n"
+            f"Experimental Gaussian YES {p:.1%} · NO {1 - p:.1%}\n"
+            f"CF Benchmarks {row['index']} · target {row['target']} USD · model {row['model_version']}\n"
+            f"Issued {utc(row['as_of']).isoformat()} · close {row['close']}")
+    if simulation := row.get("simulation"):
+        q = simulation["probability_yes"]
+        body += f"\nStudent-t Monte Carlo YES {q:.1%} · NO {1-q:.1%}"
+    if volatile:
+        body += "\nTemporary record. A process restart can interrupt tracking."
+    if outcome:
+        body += f"\nOfficial Kalshi {outcome['result'].upper()} · settlement index {outcome['settlement_index']} USD"
+    title = "Oracle math research · Verified result" if outcome else "Oracle math research · Experimental forecast"
+    return event_id, embed(title, body, event_id, GOLD, outcome["settled_at"] if outcome else row["as_of"])
+
+
 def accuracy_text(rows, now):
     lines = []
     for label, days in (("Daily", 1), ("Weekly", 7), ("Lifetime", None)):
@@ -95,11 +114,12 @@ def kalshi_service(get=os.environ.get):
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
         self.contracts = contracts
+        self.research = research
         self.state = Journal(root / "discord-state.jsonl")
         self.outbox = Outbox(root, url)
         # The initial cursor is written before the collector starts issuing forecasts.
@@ -146,6 +166,19 @@ class Publisher:
                             f"Oracle V2 · Official Kalshi {result['result'].upper()}",
                             body + f"\nOfficial settlement index ${result['settlement_index']}",
                             GREEN if correct else RED, result["settled_at"])
+
+    def publish_research(self):
+        if self.research is None or self.contracts is None:
+            return
+        from oracle_quant_adapter import LIVE_VERSION
+
+        outcomes = self.contracts.settled()
+        for row in self.research.forecasts.values():
+            if row["model_version"] != LIVE_VERSION:
+                continue
+            self.outbox.queue(*research_event(row))
+            if outcome := outcomes.get(row["ticker"]):
+                self.outbox.queue(*research_event(row, outcome))
 
     def publish_experiments(self):
         if self.contracts is None:
@@ -274,6 +307,7 @@ class Publisher:
                 now = utc_now()
                 self.publish_forecasts(now)
                 self.publish_contracts()
+                self.publish_research()
                 self.publish_experiments()
                 self.publish_kalshi_report(now)
                 self.publish_report(now)

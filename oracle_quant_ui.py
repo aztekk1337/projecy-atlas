@@ -7,7 +7,7 @@ from market_dashboard import setting
 from oracle_contract_service import archive_path
 from oracle_contract_ui import contract_archive
 from oracle_quant_capture import QuantArchive, paired_quotes
-from oracle_quant_math import VERSION
+from oracle_quant_adapter import LIVE_VERSION
 
 
 @st.cache_resource
@@ -20,7 +20,7 @@ def quant_panel(asset):
     st.caption("Research only · Existing Oracle remains the production model")
     with st.expander("Model registry"):
         st.write("Production champion · Oracle V2 validated checkpoints")
-        st.write(f"{VERSION} · Conditional Gaussian settlement · Research only")
+        st.write(f"{LIVE_VERSION} · Conditional Gaussian settlement · Research only")
         st.write("midpoint-ridge-v1, midpoint-boosting-v1 · Quote challengers · Offline evaluation")
     view = st.radio("Research view", ["Settlement intelligence", "Quote forecasting", "Market replay", "Coinbase proxy history"],
                     horizontal=True)
@@ -59,7 +59,7 @@ def quant_panel(asset):
             st.info("Waiting for authorized, aligned reference-index observations from the collector.")
         elif view == "Settlement intelligence":
             row = forecasts[-1]
-            st.caption(f"{row['ticker']} · {row['as_of']} · {VERSION}")
+            st.caption(f"{row['ticker']} · {row['as_of']} · {row['model_version']}")
             a, b, c = st.columns(3)
             a.metric("Official target", row["target"])
             b.metric("Model YES (research)", f"{row['probability_yes']:.1%}")
