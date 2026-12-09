@@ -7,6 +7,7 @@ import subprocess
 
 import streamlit as st
 
+from atlas_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
 from oracle_ui import oracle_panel
 
@@ -29,6 +30,7 @@ st.html("""
 </style>
 """)
 apply_mobile_styles()
+appearance_panel()
 oracle_panel(production=True)
 
 
