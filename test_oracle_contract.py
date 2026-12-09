@@ -150,5 +150,5 @@ class ContractTests(TestCase):
             ).run()
         self.assertFalse(list(app.exception), [error.message for error in app.exception])
         self.assertEqual(sum(m.label == "Contract countdown" for m in app.metric), 1)
-        self.assertEqual(next(m.value for m in app.metric if m.label == "Oracle contract YES"), "Unavailable")
+        self.assertEqual(next(m.value for m in app.metric if m.label == "Experimental YES"), "Unavailable")
         self.assertTrue(any("4.0¢ bid" in item.value for item in app.caption))

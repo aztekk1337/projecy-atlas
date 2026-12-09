@@ -57,6 +57,13 @@ class TemporaryResearch:
             self.entries[row["id"]] = row
             return True
 
+    def history(self, asset):
+        with self.lock:
+            rows = [row.copy() for row in self.entries.values() if row["asset"] == asset]
+            outcomes = {row["ticker"]: self.outcomes[row["ticker"]].copy() for row in rows
+                        if row["ticker"] in self.outcomes}
+            return rows, outcomes
+
     def counts(self, asset):
         with self.lock:
             rows = [row for row in self.entries.values() if row["asset"] == asset]
