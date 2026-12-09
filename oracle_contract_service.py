@@ -5,7 +5,6 @@ from datetime import timedelta
 import os
 from pathlib import Path
 import time
-from threading import Thread
 from urllib.error import HTTPError
 
 from market_streams import decimal, retry_after
@@ -136,7 +135,7 @@ class ContractWorker:
             self.models = {asset: train(examples, outcomes, asset) for asset in ASSETS}
             self.retrain_at = time.monotonic() + 300
         for asset in ASSETS:
-            quote = self.market.view(asset)
+            quote = self.market.view(asset, now.timestamp())
             terms = official_terms(asset, quote.get("contract"))
             if terms is None:
                 continue
@@ -216,5 +215,7 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
     capture_books = str(get("ATLAS_QUANT_BOOK_RECORDING_AUTHORIZED", "")).strip().lower() == "true"
     proxy = feed if str(get("ATLAS_COINBASE_CONTRACT_RESEARCH", "")).strip().lower() == "true" else None
     worker = ContractWorker(ContractArchive(root), market, None, quant, capture_books, proxy)
-    Thread(target=worker.run, name="oracle-contract-worker", daemon=True).start()
+    from atlas_worker import supervise_worker
+
+    supervise_worker("oracle-contract-worker", worker.run)
     return worker

@@ -8,6 +8,7 @@ from oracle_contract_service import archive_path
 from oracle_contract_ui import contract_archive
 from oracle_quant_capture import QuantArchive, paired_quotes
 from oracle_quant_adapter import LIVE_VERSION
+from oracle_multi_signal import VERSION as MULTI_SIGNAL_VERSION
 
 
 @st.cache_resource
@@ -21,6 +22,7 @@ def quant_panel(asset):
     with st.expander("Model registry"):
         st.write("Production champion · Oracle V2 validated checkpoints")
         st.write(f"{LIVE_VERSION} · Conditional Gaussian settlement · Research only")
+        st.write(f"{MULTI_SIGNAL_VERSION} · Logistic, boosting and ensemble · Offline settlement challengers")
         st.write("midpoint-ridge-v1, midpoint-boosting-v1 · Quote challengers · Offline evaluation")
     view = st.radio("Research view", ["Settlement intelligence", "Quote forecasting", "Market replay", "Coinbase proxy history"],
                     horizontal=True)
@@ -72,6 +74,7 @@ def quant_panel(asset):
             table = pd.DataFrame([{**row, "official_result": outcomes.get(row["ticker"], {}).get("result")}
                                   for row in forecasts[-250:]])
             st.dataframe(table[["ticker", "as_of", "checkpoint", "probability_yes", "official_result"]], hide_index=True)
+        st.caption(f"{sum(bool(row.get('multi_signal')) for row in forecasts):,} checkpoints with recorded multi-signal inputs.")
         coverage = [row for row in archive.coverage.values() if row["asset"] == asset]
         if coverage:
             st.caption("Latest recorded abstention: " + coverage[-1]["reason"])

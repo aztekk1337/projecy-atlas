@@ -5,6 +5,7 @@ import json
 
 from oracle_contract_service import ContractArchive
 from oracle_jsonl import utc
+from oracle_multi_signal import evaluate as evaluate_multi_signal
 from oracle_quant_adapter import LIVE_VERSION
 from oracle_quant_capture import QuantArchive, RESEARCH_CHECKPOINTS, paired_quotes
 from oracle_quant_quotes import evaluate
@@ -23,6 +24,9 @@ def settlement_report(quant, archive, asset, level, start):
     report = {"attempted": len(attempts), "forecasted": len(all_rows), "comparisons": {}}
     verified = [row for row in all_rows if row["ticker"] in outcomes]
     report["settled"] = len(verified)
+    candidates = (row for row in quant.forecasts.values()
+                  if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION)
+    report["multi_signal"] = evaluate_multi_signal(candidates, outcomes, start)
     if verified:
         hits = sum(row["low_90"] <= float(outcomes[row["ticker"]]["settlement_index"]) <= row["high_90"]
                    for row in verified)

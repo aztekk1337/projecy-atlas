@@ -24,7 +24,13 @@ class QuantIntegrationTests(TestCase):
                   "received": issued.timestamp() - (60 - i), "price": 50000 + i % 2}
                  for i in range(61)]
         feed = Mock()
-        feed.view.side_effect = lambda asset: {"contract": row} if asset == "BTC" else {}
+        book = {"source": issued.timestamp() - 1, "received": issued.timestamp() - .5,
+                "flow_as_of": issued.timestamp(), "mid": .45, "spread": .02,
+                "imbalance_5": .2, "weighted_mid": .454, "bid_depth_5": 60., "ask_depth_5": 40.,
+                "observed_ofi_5s": 8.}
+        feed.view.side_effect = lambda asset, at: (
+            {"contract": row, "status": "Live", "research_book": book} if asset == "BTC" else {}
+        )
         benchmark = Mock()
         benchmark.view.return_value = ticks
         with TemporaryDirectory() as root:
@@ -35,6 +41,8 @@ class QuantIntegrationTests(TestCase):
             written, = QuantArchive(root).forecasts.values()
             self.assertEqual(written["checkpoint"], 5)
             self.assertEqual(written["observed_count"], 0)
+            self.assertEqual(written["multi_signal"]["observed_ofi_5s"], 8.)
+            self.assertEqual(written["multi_signal"]["book_received"], book["received"])
             self.assertFalse(archive.forecasts.values())
             resolved = terms.closes + timedelta(seconds=5)
             result = {**row, "target": str(terms.target), "result": "yes", "settled_at": resolved,

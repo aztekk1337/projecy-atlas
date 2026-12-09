@@ -126,6 +126,7 @@ class MarketSocket:
         self.lock, self.stop = RLock(), Event()
         self.connected = False
         self.error = ""
+        self.connections = 0
         self.worker = None
         self.latencies = defaultdict(lambda: deque(maxlen=512))
         self.last_source = {}
@@ -145,8 +146,9 @@ class MarketSocket:
     def start(self):
         with self.lock:
             if self.worker is None:
-                self.worker = Thread(target=self.run, daemon=True)
-                self.worker.start()
+                from atlas_worker import supervise_worker
+
+                self.worker = supervise_worker("atlas-market-socket", self.run, self.stop)
         return self
 
     def run(self):
@@ -162,6 +164,7 @@ class MarketSocket:
                         self.latencies.clear()
                         self.last_source.clear()
                         self.connected = True
+                        self.connections += 1
                         self.error = ""
                     self.session(socket)
             except (OSError, WebSocketException, RecoverStream, ValueError) as error:
@@ -270,6 +273,8 @@ class KalshiStream(MarketSocket):
         from oracle_reference import ReferenceSubscriptions
 
         self.reference = ReferenceSubscriptions(INDICES.values(), fast_reference) if reference else None
+        from atlas_feed_watchdog import ReferenceWatchdog
+        self.reference_watchdog = ReferenceWatchdog()
         self.discover = discover or (lambda asset: kalshi_markets(asset, self.throttled))
         self.discovery_retry_at = 0
         self.contracts, self.discovery_error = {}, {}
@@ -281,8 +286,9 @@ class KalshiStream(MarketSocket):
     def start(self):
         with self.lock:
             if self.discovery_worker is None:
-                self.discovery_worker = Thread(target=self.discover_contracts, daemon=True)
-                self.discovery_worker.start()
+                from atlas_worker import supervise_worker
+
+                self.discovery_worker = supervise_worker("atlas-market-discovery", self.discover_contracts, self.stop)
         return super().start()
 
     def reset(self):
@@ -348,6 +354,13 @@ class KalshiStream(MarketSocket):
         if self.reference:
             self.reference.start(send, time.time())
         while not self.stop.is_set():
+            if self.reference:
+                from atlas_feed_watchdog import resubscribe_reference
+                recovery = self.reference_watchdog.poll(self.reference)
+                if recovery:
+                    if recovery.action == 'reconnect':
+                        raise RecoverStream('Reference watchdog: ' + recovery.reason)
+                    resubscribe_reference(self.reference, recovery, send, time.time())
             selected = self.active()
             if sent_at is not None and time.monotonic() - sent_at > 10:
                 raise RecoverStream("Kalshi subscription acknowledgement timed out")
@@ -471,7 +484,11 @@ class KalshiStream(MarketSocket):
     def reference_diagnostics(self, index, now):
         if self.reference is None:
             return []
-        return self.reference.diagnostics(index, now.timestamp(), self.connected, self.error)
+        rows = self.reference.diagnostics(index, now.timestamp(), self.connected, self.error)
+        for row in rows:
+            row.update(self.reference_watchdog.diagnostics(row["Channel"]))
+            row["Socket reconnects"] = max(0, self.connections - 1)
+        return rows
 
     @staticmethod
     def research_top(yes, no):

@@ -1,6 +1,7 @@
 """Operator-facing status with sanitized connection and collector telemetry."""
 
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -46,6 +47,8 @@ def infrastructure_panel(asset, kalshi_only=False):
     if not dsn:
         st.info("Prediction storage requires a persistent writable ATLAS_ORACLE_DATA_DIR.")
         return
+    if dsn[0] == "jsonl":
+        show_soak(dsn[1])
     try:
         workers, activity = prediction_log(dsn).health()
     except (psycopg.Error, OSError, ValueError) as error:
@@ -70,6 +73,27 @@ def infrastructure_panel(asset, kalshi_only=False):
             "last_resolution": "Last resolution UTC"}), hide_index=True)
     else:
         st.info("No predictions recorded.")
+
+
+def show_soak(directory):
+    root = Path(directory)
+    st.subheader("Continuous reliability monitor")
+    try:
+        latest = max(root.glob("reliability-*-summary.json"), default=None)
+        if latest is None:
+            active = max(root.glob("reliability-*.jsonl"), default=None)
+            if active:
+                at = datetime.fromtimestamp(active.stat().st_mtime, timezone.utc)
+                st.caption(f"Soak data last written {at:%Y-%m-%d %H:%M:%S UTC}. No completed summary yet.")
+            else:
+                st.caption("No soak data on this host.")
+            return
+        report = json.loads(latest.read_text(encoding="utf-8"))
+        st.caption(f"Latest complete window · {report['elapsed_seconds'] / 3600:.2f} hours · "
+                   f"sample interval {report['sample_interval_seconds']} s")
+        st.dataframe(pd.DataFrame.from_dict(report["assets"], orient="index"))
+    except (OSError, ValueError, KeyError):
+        st.warning("Reliability summary unavailable.")
 
 
 def discord_health():

@@ -75,7 +75,8 @@ def live_forecast(terms, ticks, now, simulate=True):
         last = visible[-1]
         stamps = np.asarray([item["source_ms"] / 1000 for item in visible])
         if len(stamps) < 30 or stamps[-1] - stamps[0] < 28:
-            return unavailable(f"Volatility warming up: {len(stamps)} of at least 30 reference ticks.")
+            return {**unavailable(f"Volatility warming up: {len(stamps)} of at least 30 reference ticks."),
+                    "warmup_ticks": len(stamps)}
         elapsed = np.diff(stamps)
         if np.any(elapsed <= 0) or np.any(elapsed > 3):
             # Keep the most recent uninterrupted segment after an exchange gap.
@@ -83,7 +84,8 @@ def live_forecast(terms, ticks, now, simulate=True):
             visible = visible[int(bad[-1]) + 1:]
             stamps = stamps[int(bad[-1]) + 1:]
             if len(stamps) < 30 or stamps[-1] - stamps[0] < 28:
-                return unavailable("Reference sequence has a gap. Waiting for 30 recent ticks to measure volatility.")
+                return {**unavailable("Reference sequence has a gap. Waiting for 30 recent ticks to measure volatility."),
+                        "warmup_ticks": len(stamps)}
             elapsed = np.diff(stamps)
         prices = np.asarray([item["price"] for item in visible], dtype=float)
         if not np.isfinite(prices).all() or np.any(prices <= 0):
@@ -120,6 +122,7 @@ def live_forecast(terms, ticks, now, simulate=True):
                 "source_ms": last["source_ms"], "received": last["received"], "reference_price": float(prices[-1]),
                 "as_of": now.isoformat(),
                 "observed_count": observed_count, "observed_sum": observed_sum,
+                "reference_momentum": float(math.log(prices[-1] / prices[0])),
                 "sigma_dollars_per_sqrt_second": math.sqrt(variance), "simulation": simulation}
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         return unavailable(f"Reference inputs failed validation: {exc}")
