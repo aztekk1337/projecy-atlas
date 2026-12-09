@@ -39,9 +39,9 @@ class ContractArchive:
                                             "model_version": model.version})
         return key if inserted else None
 
-    def resolve(self, now, get_settlement=settlement, limit=4):
+    def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in self.samples.values():
+        for row in (*shadow, *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -103,8 +103,12 @@ def publishable(archive, terms, ticks, quote, now, model):
 
 
 class ContractWorker:
-    def __init__(self, archive, market, benchmark):
+    def __init__(self, archive, market, benchmark, quant=None, capture_books=False):
         self.archive, self.market, self.benchmark = archive, market, benchmark
+        self.quant = quant
+        self.capture_books = capture_books
+        self.previous_estimates = {}
+        self.previous_books = {}
         self.models = {}
         self.last_sample = {}
         self.retrain_at = 0.
@@ -114,7 +118,7 @@ class ContractWorker:
         if time.monotonic() >= self.resolve_at:
             self.resolve_at = time.monotonic() + 60
             try:
-                self.archive.resolve(now)
+                self.archive.resolve(now, shadow=self.quant.forecasts.values() if self.quant else ())
             except HTTPError as exc:
                 if exc.code == 429:
                     self.resolve_at = time.monotonic() + retry_after(
@@ -130,19 +134,42 @@ class ContractWorker:
             terms = official_terms(asset, quote.get("contract"))
             if terms is None:
                 continue
-            bucket = terms.ticker, int((terms.closes - now).total_seconds() // 10)
-            # Attempt each second until that bucket has the required inputs.
-            if self.last_sample.get(asset) == bucket:
+            seconds = (terms.closes - now).total_seconds()
+            bucket = terms.ticker, int(seconds // 10)
+            if self.last_sample.get(asset) == bucket and not self.quant:
                 continue
             ticks = self.benchmark.view(terms.index, now)
             vector = features(terms, ticks, quote.get("volume_observation"), now)
-            if vector is not None:
+            model = self.models.get(asset)
+            estimate = model.probability(vector) if model and vector is not None else None
+            if self.last_sample.get(asset) != bucket and vector is not None:
                 self.archive.inputs(terms, now, vector)
-                model = self.models.get(asset)
-                estimate = model.probability(vector) if model else None
                 if estimate is not None:
                     self.archive.save_forecast(terms, now, vector, model, estimate)
                 self.last_sample[asset] = bucket
+            if self.quant:
+                try:
+                    self.quant.record(terms, ticks, quote, now, estimate)
+                    if self.capture_books:
+                        ticker, previous, observed = self.previous_estimates.get(asset, (None, None, None))
+                        if ticker != terms.ticker or observed is None or now.timestamp() - observed > 2:
+                            previous, observed = None, None
+                        grid = int(now.timestamp())
+                        if quote.get("status") != "Live":
+                            self.previous_books.pop(asset, None)
+                            continue
+                        current = quote.get("research_book")
+                        prior_ticker, prior = self.previous_books.get(asset, (None, None))
+                        available = [item for item in (prior if prior_ticker == terms.ticker else None, current)
+                                     if item and item["received"] <= grid]
+                        sample = max(available, key=lambda item: item["received"]) if available else None
+                        self.quant.record_quote(terms, {"research_book": sample}, ticks, now, previous, observed)
+                        if current:
+                            self.previous_books[asset] = (terms.ticker, current)
+                        if estimate is not None:
+                            self.previous_estimates[asset] = (terms.ticker, estimate, now.timestamp())
+                except (OSError, ValueError, TypeError, KeyError) as error:
+                    print(f"Atlas Quant capture {asset}: {type(error).__name__}", flush=True)
 
     def run(self):
         while True:
@@ -165,6 +192,11 @@ def start_contract_worker(market, root, get=os.environ.get):
     if not key or not pem:
         return None
     stream = BenchmarkStream(key, pem).start()
-    worker = ContractWorker(ContractArchive(root), market, stream)
+    quant = None
+    if str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true":
+        from oracle_quant_capture import QuantArchive
+        quant = QuantArchive(root)
+    capture_books = str(get("ATLAS_QUANT_BOOK_RECORDING_AUTHORIZED", "")).strip().lower() == "true"
+    worker = ContractWorker(ContractArchive(root), market, stream, quant, capture_books)
     Thread(target=worker.run, name="oracle-contract-worker", daemon=True).start()
     return worker

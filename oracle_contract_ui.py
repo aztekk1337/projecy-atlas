@@ -77,7 +77,8 @@ def contract_panel(asset):
             try:
                 archive = contract_archive(root)
                 model = contract_model(root, asset, archive)
-                estimate, identity = publishable(archive, terms, ticks, quote, now, model)
+                writer = None if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") else archive
+                estimate, identity = publishable(writer, terms, ticks, quote, now, model)
                 problem = ("Waiting for validated historical settlement coverage for this horizon."
                            if model is None or features(terms, ticks, quote.get("volume_observation"), now)
                            is not None else "Current authorized index or volume inputs are incomplete.")

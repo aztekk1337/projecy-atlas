@@ -13,6 +13,7 @@ from oracle_terminal import live_chart
 from oracle_collector import AUTHORIZATION, collect, run_forever, utc_now
 from oracle_feed import ASSETS, CandleFeed, MINUTE
 from oracle_storage import open_ledger, settings, storage_problem
+from oracle_jsonl import utc
 from oracle_performance import performance_frame
 
 
@@ -115,9 +116,19 @@ def prediction_panel(asset):
                 if snapshot.fresh(now) and not snapshot.error:
                     analysis = analyze_snapshot(snapshot.candles)
                 _, report, _ = analysis
-                model, problem = publish_snapshot(dsn, asset, snapshot.observed, snapshot.retry_at,
-                                                  log, snapshot, analysis)
+                if not server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR"):
+                    model, problem = publish_snapshot(dsn, asset, snapshot.observed, snapshot.retry_at,
+                                                      log, snapshot, analysis)
             history = ledger_history(dsn, asset, log)
+            if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") and authorized:
+                active = [row for row in history if utc(row["issued_at"]) <= now < utc(row["target_at"])]
+                if active and snapshot is not None and snapshot.fresh(now) and not snapshot.error:
+                    saved = max(active, key=lambda row: row["issued_at"])
+                    model = {"at": saved["issued_at"].isoformat(), "target": saved["target_at"].isoformat(),
+                             "p_up": saved["probability_up"], "reference": saved["reference_usd"],
+                             "predicted_usd": saved["predicted_usd"], "version": saved["model_version"]}
+                else:
+                    problem = "Waiting for the external collector to record a forecast from fresh candles."
         except (psycopg.Error, OSError, ValueError) as exc:
             model, problem = None, storage_problem(exc)
     elif snapshot is not None:
