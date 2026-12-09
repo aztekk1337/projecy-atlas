@@ -1,0 +1,147 @@
+.atlas-appearance {
+    border: 1px solid #582c3d;
+    border-radius: 7px;
+    background: #150a11;
+    color: #f3e2e8;
+    padding: 0 14px;
+    font: .88rem system-ui, sans-serif;
+}
+.atlas-appearance summary { padding: 11px 0; cursor: pointer; color: #ecd5de; }
+.atlas-appearance summary:focus-visible, .atlas-appearance :is(button, select, input):focus-visible,
+.atlas-boot-skip:focus-visible { outline: 2px solid #f99bb6; outline-offset: 3px; }
+.atlas-appearance-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+    margin: 3px 0 12px;
+}
+.atlas-appearance-grid label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.atlas-appearance input { accent-color: #de315c; }
+.atlas-appearance :is(select, button) {
+    min-height: 40px;
+    color: #f8e6ee;
+    background: #26121d;
+    border: 1px solid #6b374a;
+    border-radius: 5px;
+    padding: 6px 10px;
+    font: inherit;
+}
+.atlas-appearance button { cursor: pointer; }
+.atlas-appearance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.atlas-appearance-note { margin: 8px 0 12px; color: #d7aab9; font-size: .78rem; }
+
+.atlas-boot[open] {
+    --boot-accent: #ff4067;
+    --boot-progress: 0;
+    position: fixed;
+    inset: 0;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    border: 0;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+    background: #000;
+    color: #fff0f3;
+    transition: opacity .22s ease;
+}
+.atlas-boot::backdrop { background: transparent; }
+.atlas-boot-rain, .atlas-boot-texture { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.atlas-boot-rain { opacity: .88; transition: opacity .65s ease; }
+.atlas-boot-texture {
+    background: repeating-linear-gradient(transparent 0 3px, #0004 3px 4px);
+    box-shadow: inset 0 0 18vw 4vw #000;
+}
+.atlas-boot-terminal {
+    position: absolute;
+    width: min(460px, 86vw);
+    padding: 14px 16px;
+    border-left: 2px solid var(--boot-accent);
+    background: #070305e8;
+    font: 600 clamp(.68rem, 2.7vw, .88rem)/1.5 ui-monospace, Menlo, monospace;
+    letter-spacing: .11em;
+    color: #f5b3c2;
+    transition: opacity .26s ease, transform .26s ease;
+}
+.atlas-boot-terminal span { font-size: .67em; color: #e089a0; }
+.atlas-boot-terminal p { margin: 5px 0 10px; color: #fce9ef; }
+.atlas-boot-track { height: 1px; background: #75223b; overflow: hidden; }
+.atlas-boot-track i { display: block; height: 100%; background: var(--boot-accent); transform: scaleX(var(--boot-progress)); transform-origin: left; }
+.atlas-boot-brand {
+    position: relative;
+    text-align: center;
+    padding: 12px;
+    opacity: 0;
+    transform: translateY(7px) scale(.98);
+    transition: opacity .48s ease, transform .57s ease;
+}
+.atlas-boot-sigil {
+    position: relative; width: 46px; height: 46px; margin: 0 auto 21px;
+    transform: rotate(45deg); border: 1px solid #ff5373;
+    box-shadow: 0 0 24px #eb244e90, inset 0 0 19px #eb244e60;
+}
+.atlas-boot-sigil i { position: absolute; inset: 9px; border: 1px solid #ffc0cd; box-shadow: inset 0 0 12px #f4275766; }
+.atlas-boot-kicker { font: 700 clamp(.68rem, 2.6vw, .9rem) ui-monospace, monospace; letter-spacing: .36em; color: #ff6d8e; }
+.atlas-boot-name {
+    margin: 6px 0 5px;
+    font: 700 clamp(2rem, 10vw, 7.2rem)/1.08 Georgia, 'Times New Roman', serif;
+    letter-spacing: .08em;
+    color: #f1ced8;
+    background: linear-gradient(#fff8fa 14%, #d8abb9 52%, #fff3f5 62%, #a05b71 100%);
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 0 14px #ec37695c);
+}
+.atlas-boot-subtitle { margin: 0; font: 500 clamp(.63rem, 2.5vw, .95rem) system-ui, sans-serif; letter-spacing: .32em; color: #edd4db; }
+.atlas-boot-signature {
+    margin: 12px 0 0;
+    font: italic clamp(1.32rem, 5vw, 2.4rem) 'Snell Roundhand', 'Segoe Script', 'URW Chancery L', cursive;
+    color: #f08bab;
+    transform: rotate(-4deg);
+}
+.atlas-boot-skip {
+    position: absolute;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: max(18px, env(safe-area-inset-bottom));
+    min-height: 44px;
+    padding: 8px 12px;
+    background: #0b0508ee;
+    border: 1px solid #673044;
+    border-radius: 6px;
+    color: #eed9df;
+    cursor: pointer;
+    font: .84rem system-ui, sans-serif;
+}
+.atlas-boot-skip kbd { padding-left: 6px; color: #cf8da2; }
+.atlas-boot.atlas-boot-reveal .atlas-boot-terminal { opacity: 0; transform: translateY(-7px); }
+.atlas-boot.atlas-boot-reveal .atlas-boot-rain { opacity: .40; }
+.atlas-boot.atlas-boot-reveal .atlas-boot-brand { opacity: 1; transform: none; }
+.atlas-boot.atlas-boot-exit { opacity: 0; }
+.atlas-boot.atlas-boot-still .atlas-boot-brand { opacity: 1; transform: none; }
+.atlas-boot.atlas-boot-still :is(canvas, .atlas-boot-terminal, .atlas-boot-texture) { display: none; }
+
+.atlas-appearance-atmosphere { position: fixed; inset: 0; z-index: 4; overflow: hidden; pointer-events: none; }
+.atlas-appearance-atmosphere span {
+    position: absolute; top: -30px; left: var(--x); color: var(--tone);
+    font-size: var(--size); opacity: .54;
+    animation: atlas-appearance-fall var(--duration) linear var(--delay) infinite;
+}
+@keyframes atlas-appearance-fall {
+    to { transform: translate3d(var(--drift), calc(100dvh + 60px), 0) rotate(210deg); }
+}
+@media (max-width: 520px) {
+    .atlas-appearance-grid { grid-template-columns: 1fr; }
+    .atlas-appearance :is(button, select) { min-height: 44px; }
+    .atlas-boot-skip kbd, .atlas-appearance-atmosphere span:nth-child(n+8) { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .atlas-appearance-atmosphere { display: none; }
+    .atlas-boot, .atlas-boot * { transition: none !important; }
+}
+
+.atlas-boot:not(.atlas-boot-awake):not(.atlas-boot-still) .atlas-boot-terminal { opacity: 0; }

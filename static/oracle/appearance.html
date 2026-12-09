@@ -1,0 +1,39 @@
+<details class="atlas-appearance">
+  <summary>Appearance</summary>
+  <div class="atlas-appearance-grid">
+    <label><input type="checkbox" data-atlas-pref="enabled" checked> Matrix startup</label>
+    <label>Matrix theme
+      <select data-atlas-pref="theme">
+        <option value="crimson">Crimson Matrix</option>
+        <option value="green">Classic green Matrix</option>
+        <option value="seasonal">Seasonal Matrix</option>
+      </select>
+    </label>
+    <label><input type="checkbox" data-atlas-pref="sound"> Startup sound effects</label>
+    <label><input type="checkbox" data-atlas-pref="atmosphere" checked> Seasonal atmosphere</label>
+  </div>
+  <div class="atlas-appearance-actions">
+    <button type="button" data-atlas-action="replay">Replay startup animation</button>
+    <button type="button" data-atlas-action="skip">Skip introduction</button>
+  </div>
+  <p class="atlas-appearance-note" data-atlas-note aria-live="polite"></p>
+</details>
+<template data-atlas-intro>
+  <dialog class="atlas-boot" aria-label="Project Atlas startup">
+    <canvas class="atlas-boot-rain" aria-hidden="true"></canvas>
+    <div class="atlas-boot-texture" aria-hidden="true"></div>
+    <div class="atlas-boot-terminal" aria-hidden="true">
+      <span>ATLAS / CRIMSON SYSTEMS</span>
+      <p data-atlas-phase></p>
+      <div class="atlas-boot-track"><i></i></div>
+    </div>
+    <div class="atlas-boot-brand">
+      <div class="atlas-boot-sigil" aria-hidden="true"><i></i></div>
+      <p class="atlas-boot-kicker">CRIMSON PROTOCOL</p>
+      <p class="atlas-boot-name">PROJECT ATLAS</p>
+      <p class="atlas-boot-subtitle">ORACLE INTELLIGENCE</p>
+      <p class="atlas-boot-signature">Made by aztekk</p>
+    </div>
+    <button class="atlas-boot-skip" type="button" autofocus>Skip introduction <kbd>Esc</kbd></button>
+  </dialog>
+</template>
