@@ -139,7 +139,8 @@ class ContractWorker:
             if self.last_sample.get(asset) == bucket and not self.quant:
                 continue
             ticks = self.benchmark.view(terms.index, now)
-            vector = features(terms, ticks, quote.get("volume_observation"), now)
+            volume = quote.get("volume_observation")
+            vector = features(terms, ticks, volume, now)
             model = self.models.get(asset)
             estimate = model.probability(vector) if model and vector is not None else None
             if self.last_sample.get(asset) != bucket and vector is not None:
@@ -149,7 +150,10 @@ class ContractWorker:
                 self.last_sample[asset] = bucket
             if self.quant:
                 try:
-                    self.quant.record(terms, ticks, quote, now, estimate)
+                    usable = (estimate is not None and volume is not None
+                              and volume.get("received", float("inf")) <= now.timestamp()
+                              and all(tick["received"] <= now.timestamp() for tick in ticks))
+                    self.quant.record(terms, ticks, quote, now, estimate if usable else None)
                     if self.capture_books:
                         ticker, previous, observed = self.previous_estimates.get(asset, (None, None, None))
                         if ticker != terms.ticker or observed is None or now.timestamp() - observed > 2:
@@ -166,8 +170,8 @@ class ContractWorker:
                         self.quant.record_quote(terms, {"research_book": sample}, ticks, now, previous, observed)
                         if current:
                             self.previous_books[asset] = (terms.ticker, current)
-                        if estimate is not None:
-                            self.previous_estimates[asset] = (terms.ticker, estimate, now.timestamp())
+                        if usable:
+                            self.previous_estimates[asset] = (terms.ticker, estimate, utc_now().timestamp())
                 except (OSError, ValueError, TypeError, KeyError) as error:
                     print(f"Atlas Quant capture {asset}: {type(error).__name__}", flush=True)
 

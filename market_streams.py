@@ -507,7 +507,7 @@ class KalshiStream(MarketSocket):
                       for k, v in (("yes_bid", yes_bid), ("yes_ask", yes_ask),
                                    ("no_bid", no_bid), ("no_ask", no_ask))}
             raw_volume = decimal(quote["value"].get("volume_fp")) if quote else None
-            volume = ({"volume": float(raw_volume), "source": quote["source"]}
+            volume = ({"volume": float(raw_volume), "source": quote["source"], "received": quote["received"]}
                       if raw_volume is not None and raw_volume >= 0 and self.connected else None)
             research = self.research_book(yes, no, book, now) if self.research and status == "Live" else None
             if research:
