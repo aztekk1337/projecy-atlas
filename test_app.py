@@ -13,13 +13,25 @@ def sample_quote(symbol):
     return dict(price=float(close.iloc[-1]),fast=float(frame.SMA50.iloc[-1]),slow=float(frame.SMA200.iloc[-1]),date=str(index[-1].date()),chart=frame),""
 
 class AppSmokeTest(unittest.TestCase):
+    def test_production_opens_only_the_live_oracle_scanner(self):
+        quote = {"status": "Disconnected", "contract": None}
+        with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.server_opt_in", return_value=False):
+            app = AppTest.from_file("app.py", default_timeout=30).run()
+        self.assertFalse(list(app.exception), [error.message for error in app.exception])
+        self.assertTrue(any("ORACLE SCANNER" in item.proto.body for item in app.get("html")))
+        self.assertEqual(app.radio(key="oracle_forecast_mode").value, "Kalshi contract")
+        self.assertTrue(any("Active contract unavailable" in item.value for item in app.info))
+        self.assertFalse(any(r.key == "atlas_module" for r in app.radio))
+        self.assertFalse(any(button.label.startswith("Paper") for button in app.button))
+
     def test_mobile_styles_loaded(self):
         from atlas_mobile import MOBILE_CSS
         self.assertIn("min-height: 44px",MOBILE_CSS)
         self.assertIn("repeat(3, minmax(0, 1fr))",MOBILE_CSS)
         self.assertIn("safe-area-inset-bottom",MOBILE_CSS)
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
-            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app=AppTest.from_file("legacy_dashboard.py",default_timeout=30).run()
             self.assertTrue(any("grid-template-columns: repeat(3, minmax(0, 1fr))" in m.value for m in app.markdown))
             app.radio(key="atlas_module").set_value("ORACLE").run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
@@ -27,7 +39,7 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_dashboard_renders_without_network(self):
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
-            app = AppTest.from_file("app.py", default_timeout=30).run()
+            app = AppTest.from_file("legacy_dashboard.py", default_timeout=30).run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
             self.assertIn("$50.00",[m.value for m in app.metric])
             self.assertTrue(any(b.label=="Paper BUY" for b in app.button))
@@ -35,7 +47,7 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_stock_auto_scan_records_real_activity(self):
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
-            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app=AppTest.from_file("legacy_dashboard.py",default_timeout=30).run()
             app.toggle(key="atlas_auto").set_value(True).run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
             self.assertEqual(len(app.session_state["atlas_scan_events"]),1)
@@ -49,7 +61,7 @@ class AppSmokeTest(unittest.TestCase):
 
     def test_oracle_preview_isolated_and_navigation_keeps_account(self):
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):
-            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app=AppTest.from_file("legacy_dashboard.py",default_timeout=30).run()
             app.text_input(key="atlas_watchlist").set_value("SPY, BTC-USD").run()
             app.toggle(key="atlas_auto").set_value(True).run()
             self.assertEqual(len(app.session_state["atlas_account"]["history"]),1)
@@ -81,7 +93,7 @@ class AppSmokeTest(unittest.TestCase):
         state=fresh()
         run_scan(state,[p(liquidity=1)],[],lambda _:None,auto=False)
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("bloodhunt_ui.remote",return_value=state):
-            app=AppTest.from_file("app.py",default_timeout=30).run()
+            app=AppTest.from_file("legacy_dashboard.py",default_timeout=30).run()
             app.radio(key="atlas_module").set_value("BLOODHUNT").run()
             self.assertFalse(list(app.exception),[e.message for e in app.exception])
             self.assertTrue(any(m.label=="Pools found" and m.value=="1" for m in app.metric))

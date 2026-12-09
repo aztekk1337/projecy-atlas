@@ -1,11 +1,14 @@
 # ATLAS LIVE — Crimson Protocol
 
-**Paper simulation only.** Exchange credentials are used for read-only Kalshi market data.
+**Oracle Scanner is the production dashboard.** It opens directly to the active Kalshi contract forecast, with Coinbase direction research available inside Oracle. Exchange credentials are used for read-only market data.
 
 ## Run
 Python 3.11+, then `python -m pip install -r requirements.txt` and `python -m streamlit run app.py`. Streamlit Community Cloud uses main / app.py after merge.
 
-## Two separate paper accounts
+## Legacy paper dashboard
+Run `python -m streamlit run legacy_dashboard.py` to access the original Atlas and BLOODHUNT paper tools.
+
+### Two separate paper accounts
 - Session account: $50 virtual starting cash; manual buys/sells, evaluate a daily signal, or enable auto scan while the browser session is connected. Dashboard updates about every five seconds; scan attempts run about every 60 seconds with cached market data and show a countdown, actual decisions and recent activity; the watchlist accepts up to 8 USD-quoted tickers. Download the session backup and trade log; the session itself can reset. Switch the toggle off to pause.
 - Scheduled demonstration account: $50 virtual cash, same one-position/$10 entry/no-leverage rules, separate public `atlas-paper-state/ledger.json`. It never contains session trades or secrets. GitHub Actions is configured for 14:17 UTC daily on main, and also supports Run workflow. Runs can be delayed or disabled by GitHub; permission to push to the state branch is required. Disable the Atlas paper bot workflow to pause unattended scans. Default watchlist: SPY, QQQ, AAPL, NVDA, BTC-USD, ETH-USD; edit SYMBOLS in market_data.py to change it.
 - Both use the same deterministic 50/200-day trend rule. No guaranteed profits. No leverage or shorts. One signal evaluation per symbol per completed daily bar. Data may be delayed/unavailable. Adjusted closing prices are simplified accounting references, not executable prices; no slippage, commissions or corporate actions are modeled. No automatic execution on a live account.
