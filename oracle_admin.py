@@ -12,13 +12,15 @@ from oracle_storage import open_ledger, settings
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "check-collector", "check-reference"))
+    parser.add_argument("action", choices=("init", "check-collector", "check-reference", "test-discord"))
     parser.add_argument("--seconds", type=int, default=15, help="Reference probe duration (1–120 seconds)")
     args = parser.parse_args()
     if args.action == "check-reference":
         if not 1 <= args.seconds <= 120:
             parser.error("--seconds must be between 1 and 120")
         raise SystemExit(check_reference(args.seconds))
+    if args.action == "test-discord":
+        raise SystemExit(test_discord())
     config = settings()
     if not config:
         parser.exit(1, "Configure ATLAS_ORACLE_DATA_DIR or ATLAS_ORACLE_DATABASE_URL.\n")
@@ -64,6 +66,23 @@ def check_reference(seconds):
     finally:
         service.stop.set()
         service.wakeup.set()
+
+
+def test_discord():
+    """Send one operator-requested diagnostic. No synthetic prediction is posted."""
+    from atlas_discord import embed
+    from discord_delivery import post, webhook_url
+
+    try:
+        webhook = webhook_url(os.environ.get("ATLAS_DISCORD_WEBHOOK_URL"))
+    except ValueError:
+        print("Discord webhook is missing or invalid. Nothing was sent.")
+        return 1
+    now = datetime.now(timezone.utc)
+    status, _, message = post(webhook, embed("Atlas Oracle · Diagnostic only",
+                                     "This tests webhook connectivity.", "operator-diagnostic", when=now))
+    print(json.dumps({"status": status, "message_id": message}))
+    return int(status != "sent" or not message)
 
 
 if __name__ == "__main__":

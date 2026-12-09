@@ -129,7 +129,8 @@ def start_services(log, feed, get=os.environ.get, market=None):
                 research = (QuantArchive(root) if root and
                             str(get("ATLAS_QUANT_DISCORD_AUTHORIZED", "")).strip().lower() == "true" else None)
                 Publisher(directory, log, feed, webhook, kalshi,
-                          contracts=ContractArchive(root) if root else None, research=research).start()
+                          contracts=ContractArchive(root) if root else None, research=research,
+                          legacy=str(get("ATLAS_LEGACY_DISCORD_ALERTS", "")).lower() == "true").start()
             except (OSError, ValueError):
                 print("Discord publisher could not start. Check the webhook URL and state directory.", flush=True)
 

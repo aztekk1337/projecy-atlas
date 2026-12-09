@@ -117,7 +117,8 @@ def live_forecast(terms, ticks, now, simulate=True):
         est, simulation = timed_settlement(float(prices[-1]), float(terms.target), math.sqrt(variance),
                                            terms.precision, times, observed_sum, simulate=simulate)
         return {**asdict(est), "status": "research_only_unvalidated", "model": LIVE_VERSION,
-                "source_ms": last["source_ms"], "received": last["received"], "as_of": now.isoformat(),
+                "source_ms": last["source_ms"], "received": last["received"], "reference_price": float(prices[-1]),
+                "as_of": now.isoformat(),
                 "observed_count": observed_count, "observed_sum": observed_sum,
                 "sigma_dollars_per_sqrt_second": math.sqrt(variance), "simulation": simulation}
     except (KeyError, TypeError, ValueError, OverflowError) as exc:

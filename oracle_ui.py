@@ -33,7 +33,7 @@ def recording_status():
         st.warning(problem)
 
 
-def oracle_panel():
+def oracle_panel(production=False):
     st.html("""<style>
     .oracle-hero{position:relative;overflow:hidden;border:1px solid #794052;border-radius:6px;padding:12px 16px;background:radial-gradient(ellipse at 90% 15%,#44213d 0%,transparent 55%),linear-gradient(135deg,#220a16,#0e0812);margin-bottom:4px}
     .oracle-hero::after{content:"";position:absolute;inset:6px;border:1px solid #ad688233;pointer-events:none}
@@ -60,6 +60,9 @@ def oracle_panel():
     <h1 class="oracle-title">ORACLE SCANNER</h1>
     <div class="oracle-sub">Contract-Aware Intelligence</div>
     </div>""")
+    if production:
+        production_panel()
+        return
     st.selectbox("Market", ASSETS, key="oracle_asset")
     with st.expander("Oracle information"):
         st.caption("15-minute Coinbase direction research and read-only Kalshi contract quotes.")
@@ -107,3 +110,37 @@ def oracle_panel():
         else:
             recording_status()
             prediction_panel(asset)
+
+def production_panel():
+    st.selectbox("Market", ASSETS, key="oracle_asset")
+    asset = st.session_state.oracle_asset
+    page = st.selectbox("Oracle view", [
+        "Live Probability Engine", "Market Scanner", "Prediction History",
+        "Model Performance", "System Health", "Settings",
+    ], key="oracle_performance_view")
+    if page == "Live Probability Engine":
+        from oracle_contract_ui import contract_panel
+
+        contract_panel(asset, kalshi_only=True)
+        recording_status()
+        return
+    if page == "Market Scanner":
+        from oracle_scanner import scanner_panel
+
+        scanner_panel()
+    elif page in ("Prediction History", "Model Performance"):
+        from oracle_performance import kalshi_performance
+        from oracle_jsonl import utc_now
+
+        st.button("Refresh prediction log")
+        kalshi_performance(asset, utc_now(), view=page)
+    elif page == "System Health":
+        from infrastructure_health import infrastructure_panel
+
+        infrastructure_panel(asset, kalshi_only=True)
+    else:
+        st.header("Oracle settings")
+        st.caption("This application forecasts Kalshi settlements. It has no execution controls.")
+        st.write("Market access, retention permission, and Discord credentials are configured by the server operator.")
+        st.markdown("[Production configuration guide](https://github.com/aztekk1337/projecy-atlas/blob/main/infra/production-activation.md)")
+    recording_status()

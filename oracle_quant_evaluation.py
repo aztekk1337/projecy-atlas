@@ -6,7 +6,7 @@ import json
 from oracle_contract_service import ContractArchive
 from oracle_jsonl import utc
 from oracle_quant_adapter import LIVE_VERSION
-from oracle_quant_capture import QuantArchive, paired_quotes
+from oracle_quant_capture import QuantArchive, RESEARCH_CHECKPOINTS, paired_quotes
 from oracle_quant_quotes import evaluate
 from oracle_quant_validation import compare
 
@@ -64,7 +64,7 @@ def main():
     quotes = quant.quotes.values()
     report = {"status": "research_not_promoted", "asset": args.asset, "holdout_start": start.isoformat(),
               "settlement": {level: settlement_report(quant, archive, args.asset, level, start)
-                             for level in (15, 10, 5, 1)},
+                             for level in RESEARCH_CHECKPOINTS},
               "midpoint": {horizon: evaluate(paired_quotes(quotes, args.asset, horizon), horizon=horizon,
                                              holdout_start=start.timestamp())
                            for horizon in (1, 5, 10, 30, 60)}}

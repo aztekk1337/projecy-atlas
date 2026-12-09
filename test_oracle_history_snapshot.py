@@ -72,7 +72,7 @@ class OracleHistoryTest(TestCase):
              patch("oracle_performance.history_snapshot", return_value=data), \
              patch("oracle_contract_ui.benchmark_chart") as chart:
             app = AppTest.from_file("app.py", default_timeout=30).run()
-            app.radio(key="oracle_performance_view").set_value("Performance & prediction log").run()
+            app.selectbox(key="oracle_performance_view").set_value("Model Performance").run()
             self.assertFalse(list(app.exception))
             self.assertEqual(next(m.value for m in app.metric if m.label == "Recorded-window accuracy"), "100.0%")
             next(widget for widget in app.radio if widget.label == "Kalshi prediction records").set_value("Validated ML").run()

@@ -2,8 +2,6 @@ name: Atlas paper bot
 on:
   pull_request:
   workflow_dispatch:
-  schedule:
-    - cron: '17 14 * * *'
 permissions:
   contents: read
 concurrency:

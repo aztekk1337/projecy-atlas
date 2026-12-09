@@ -31,7 +31,7 @@ def contract_model(path, asset, _archive):
 
 
 @st.fragment(run_every="1s")
-def contract_panel(asset):
+def contract_panel(asset, kalshi_only=False):
     now = utc_now()
     quote = contract_quote(asset)
     market = quote.get("contract")
@@ -74,8 +74,22 @@ def contract_panel(asset):
                f"NO {cents(no_bid)} bid / {cents(no_ask)} ask")
     if ticks:
         benchmark_chart(terms, ticks)
-    elif terms:
+    elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
+    with st.expander("Market depth and latest trade"):
+        depth = quote.get("depth_5")
+        if depth is not None:
+            st.caption(f"Top five levels · YES size {depth['yes']:,.2f} · NO size {depth['no']:,.2f}")
+        else:
+            st.caption("Fresh order-book depth unavailable.")
+        trade = quote.get("trade")
+        if trade and trade.get("source") is not None:
+            payload = trade["value"]
+            st.caption(f"Latest observed trade · {payload.get('count_fp', '—')} contracts · "
+                       f"YES {payload.get('yes_price_dollars', '—')} USD · source "
+                       f"{pd.Timestamp(trade['source'], unit='s', tz='UTC'):%H:%M:%S} UTC")
+        if volume := quote.get("volume_observation"):
+            st.caption(f"Observed contract volume · {volume['volume']:,.2f}")
     with st.expander("CF Benchmarks subscription diagnostics"):
         show_reference_diagnostics(asset)
     with st.expander("Official settlement rules"):
@@ -146,6 +160,7 @@ def render_live_math(asset, terms, ticks, quote):
     a.metric("Experimental YES", f"{gaussian:.1%}" if gaussian is not None else "Unavailable")
     b.metric("Experimental NO", f"{1 - gaussian:.1%}" if gaussian is not None else "Unavailable")
     if gaussian is None:
+        st.caption("Outcome · INSUFFICIENT EVIDENCE")
         st.info(research["reason"])
         return
     simulation = research["simulation"]
@@ -155,13 +170,43 @@ def render_live_math(asset, terms, ticks, quote):
     low, high = simulation["simulation_probability_interval"]
     st.caption(f"Student-t Monte Carlo YES {p:.1%} · NO {1-p:.1%} · "
                f"simulation sampling interval {low:.1%}–{high:.1%}")
+    def direction(value):
+        return "YES" if value >= .55 else "NO" if value <= .45 else "NEUTRAL"
+
+    outcome = direction(gaussian)
+    st.write(f"Most likely settlement · **{outcome}**")
+    st.caption(f"Data quality · Fresh official CF Benchmarks · Model agreement · "
+               f"{'Agree' if outcome == direction(p) else 'Disagree'} · "
+               f"EWMA volatility {research['sigma_dollars_per_sqrt_second']:.4g} USD/√s")
+    if abs(gaussian - .5) < .05:
+        st.caption("Probability is near 50%. Directional confidence is low.")
+    bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
+    if quote["status"] == "Live" and bid is not None and ask is not None and 0 <= bid <= ask <= 1:
+        st.caption(f"Kalshi market midpoint {(bid + ask) / 2:.1%} · A quote benchmark")
+    with st.expander("Uncertainty and feed timing"):
+        event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
+        st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "
+                   f"{simulation['paths']} paths")
+        st.caption(f"Conditional 90% settlement range {research['low_90']:,.4f}–{research['high_90']:,.4f} USD")
+        st.caption(f"Reference source {event:%H:%M:%S UTC} · feed receipt lag "
+                   f"{(research['received'] - research['source_ms'] / 1000) * 1000:,.0f} ms · "
+                   f"source age at calculation {max(0, now.timestamp() - research['source_ms'] / 1000):.2f} s")
+    if server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
+        state = st.session_state.setdefault("oracle_probability_history", {})
+        series = state.get("points", []) if state.get("ticker") == terms.ticker else []
+        if not series or series[-1]["Source UTC"] != event:
+            series = [*series[-119:], {"Source UTC": event, "YES": gaussian, "NO": 1 - gaussian}]
+        state.update(ticker=terms.ticker, points=series)
+        with st.expander("Probability history"):
+            st.caption("Recent experimental readings for this contract in this browser session.")
+            st.line_chart(pd.DataFrame(series), x="Source UTC", y=["YES", "NO"], height=175)
     if not server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
         st.caption("Research recording is off. Live calculations continue.")
         return
     from oracle_quant_capture import research_row
 
     root = archive_path(setting)
-    row = research_row(terms, now, research)
+    row = research_row(terms, now, research, quote)
     remote = setting("ATLAS_ORACLE_HISTORY_URL") and setting("ATLAS_ORACLE_HISTORY_TOKEN")
     if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") and (root or remote):
         st.caption("Research checkpoints are recorded by the external collector.")

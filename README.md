@@ -1,6 +1,6 @@
 # ATLAS LIVE — Crimson Protocol
 
-**Oracle Scanner is the production dashboard.** It opens directly to the active Kalshi contract forecast, with Coinbase direction research available inside Oracle. Exchange credentials are used for read-only market data.
+**Oracle is the Kalshi production dashboard.** It opens directly to the active 15-minute contract probability view. Exchange credentials are used for read-only market data. Coinbase direction research remains in the legacy dashboard.
 
 ## Run
 Python 3.11+, then `python -m pip install -r requirements.txt` and `python -m streamlit run app.py`. Streamlit Community Cloud uses main / app.py after merge.
@@ -10,23 +10,23 @@ Run `python -m streamlit run legacy_dashboard.py` to access the original Atlas a
 
 ### Two separate paper accounts
 - Session account: $50 virtual starting cash; manual buys/sells, evaluate a daily signal, or enable auto scan while the browser session is connected. Dashboard updates about every five seconds; scan attempts run about every 60 seconds with cached market data and show a countdown, actual decisions and recent activity; the watchlist accepts up to 8 USD-quoted tickers. Download the session backup and trade log; the session itself can reset. Switch the toggle off to pause.
-- Scheduled demonstration account: $50 virtual cash, same one-position/$10 entry/no-leverage rules, separate public `atlas-paper-state/ledger.json`. It never contains session trades or secrets. GitHub Actions is configured for 14:17 UTC daily on main, and also supports Run workflow. Runs can be delayed or disabled by GitHub; permission to push to the state branch is required. Disable the Atlas paper bot workflow to pause unattended scans. Default watchlist: SPY, QQQ, AAPL, NVDA, BTC-USD, ETH-USD; edit SYMBOLS in market_data.py to change it.
+- Scheduled demonstration account: $50 virtual cash, same one-position/$10 entry/no-leverage rules, separate public `atlas-paper-state/ledger.json`. It never contains session trades or secrets. The legacy GitHub Actions workflow supports manual runs. Permission to push to the state branch is required. Default watchlist: SPY, QQQ, AAPL, NVDA, BTC-USD, ETH-USD; edit SYMBOLS in market_data.py to change it.
 - Both use the same deterministic 50/200-day trend rule. No guaranteed profits. No leverage or shorts. One signal evaluation per symbol per completed daily bar. Data may be delayed/unavailable. Adjusted closing prices are simplified accounting references, not executable prices; no slippage, commissions or corporate actions are modeled. No automatic execution on a live account.
 
 ## Tests
-Run `python -m unittest discover -v`. GitHub Actions also compiles the Python modules and runs offline engine and Streamlit smoke tests before the scheduled scan. These do not validate actual market-data availability or all deployment/UI behavior.
+Run `python -m unittest discover -v`. GitHub Actions also compiles the Python modules and runs offline engine and Streamlit smoke tests on pull requests and before a manual legacy scan. These do not validate actual market-data availability or all deployment/UI behavior.
 
 ## BLOODHUNT DEX radar
-Select BLOODHUNT in the command-center navigation. Scan pools now for research; enable the separate session toggle to simulate orders every 3 minutes while connected. The independent scheduled workflow scans every 15 minutes when GitHub permits; run or disable it under Actions. Public simulated state lives on bloodhunt-state/bloodhunt.json. Session data is separate and ephemeral. Public GeckoTerminal discovers pools across Solana, Ethereum and Base; DEX Screener cross-checks pool and token identity, price, liquidity and sell activity. Discovery is limited, not exhaustive or exclusively meme coins. The illustrative rules use $50 virtual cash, $5 entries, two positions, 0.5% assumed fee and 2% slippage per side, liquidity/volume/age/activity/momentum filters, and approximate 10% net-loss / 20% net-gain / 6-hour exit triggers. These are experimental parameters, not advice or guarantees: no contract audit, honeypot detection or actual fill model. Missing or illiquid exit quotes do not create fake proceeds; equity based on last known prices can overstate realizable value. No wallets, private keys or real orders. Scheduler timings and market data are not guaranteed.
+Select BLOODHUNT in the command-center navigation. Scan pools now for research; enable the separate session toggle to simulate orders every 3 minutes while connected. The legacy workflow can be run manually under Actions. Public simulated state lives on bloodhunt-state/bloodhunt.json. Session data is separate and ephemeral. Public GeckoTerminal discovers pools across Solana, Ethereum and Base; DEX Screener cross-checks pool and token identity, price, liquidity and sell activity. Discovery is limited, not exhaustive or exclusively meme coins. The illustrative rules use $50 virtual cash, $5 entries, two positions, 0.5% assumed fee and 2% slippage per side, liquidity/volume/age/activity/momentum filters, and approximate 10% net-loss / 20% net-gain / 6-hour exit triggers. These are experimental parameters, not advice or guarantees: no contract audit, honeypot detection or actual fill model. Missing or illiquid exit quotes do not create fake proceeds; equity based on last known prices can overstate realizable value. No wallets, private keys or real orders. Scheduler timings and market data are not guaranteed.
 
 ### Live activity panel
-The session panel refreshes every five seconds while open and attempts a scan approximately every three minutes when armed. The scheduled panel reads its separate public ledger every 30 seconds. Scan attempts include failures, counts, rejection reasons and actual simulated orders; the radar is decorative and animates during a request. Last-mark P&L may be stale. No forced trades or changes to strategy thresholds. GitHub Actions must be run or scheduled independently; a successful job can report a feed error in the ledger if data was unavailable.
+The session panel refreshes every five seconds while open and attempts a scan approximately every three minutes when armed. The scheduled panel reads its separate public ledger every 30 seconds. Scan attempts include failures, counts, rejection reasons and actual simulated orders; the radar is decorative and animates during a request. Last-mark P&L may be stale. No forced trades or changes to strategy thresholds. The legacy GitHub Actions workflow is manual. a successful job can report a feed error in the ledger if data was unavailable.
 
 ### Crimson Winter mobile refinement
 Larger winter particles, compact mobile header and watermark, collapsible simulation limitations, actual session scan telemetry and bounded recent activity feeds. The scheduled stock panel checks the public ledger every 30 seconds with a 60-second cache. No change to paper strategy or real-order capability.
 
-## Command center
-ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switching modules pauses the previous browser-session scanner; re-arm explicitly when returning. Existing session balances and trading histories remain separate and retained for the connected session. Independent GitHub scheduled scans continue on their existing schedules. Oracle also offers a labeled demo with synthetic values.
+## Legacy command center
+ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switching modules pauses the previous browser-session scanner; re-arm explicitly when returning. Existing session balances and trading histories remain separate and retained for the connected session. Legacy workflow runs are manual. Oracle also offers a labeled demo with synthetic values.
 
 ### Mobile command center
 Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle and Kalshi sit side by side in compact cards. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
@@ -34,6 +34,7 @@ Shared responsive styles target phone widths up to 700 px, with three compact mo
 See [Oracle V2 contract mode](infra/oracle-v2.md) for settlement alignment, historical validation, and Discord deployment.
 See [Quant V3 research](infra/quant-v3.md) for opt-in collection, local JSONL deployment, and holdout evaluation.
 See [Kalshi-first production activation](infra/production-activation.md) for entitlement checks and persistent local recording.
+See [Dedicated Oracle verification and audit](infra/dedicated-oracle.md) for production checks, Discord diagnostics, and the accuracy export.
 
 ## Oracle crypto research
 
@@ -57,7 +58,7 @@ With the database and authorized Coinbase feed configured, opening Oracle starts
 
 Set `ATLAS_KALSHI_AUTHORIZED="true"`, `ATLAS_KALSHI_KEY_ID` and `ATLAS_KALSHI_PRIVATE_KEY` in Streamlit Secrets or the server secret store. Use market-data-only permissions wherever the exchange account supports them. The private key is used server-side with Kalshi's [official WebSocket authentication](https://docs.kalshi.com/getting_started/quick_start_websockets). The app subscribes only to ticker, trade, order-book and market lifecycle channels. It discovers the nearest active 15-minute contract per asset, switches on expiry or lifecycle change, and requests a fresh book after reconnects or sequence gaps. Ask quotes are calculated as the complement of the opposite bid. Kalshi quotes reflect the contract and its settlement rules. Oracle forecasts Coinbase reference-price direction.
 
-The dashboard labels disconnected, delayed and stale quotes separately. Exchange-to-server latency uses source timestamps. Trade-to-chart latency also uses the browser clock, so clock skew affects it. Once-per-second rendering is a target while the page is active. BLOODHUNT shares the selected asset’s Coinbase reference context but keeps its own DEX feed, positions and scan schedule.
+The dashboard labels disconnected, delayed and stale quotes separately. Exchange-to-server latency uses source timestamps. Trade-to-chart latency also uses the browser clock, so clock skew affects it. Once-per-second rendering is a target while the page is active. In the legacy dashboard, BLOODHUNT uses the selected asset’s Coinbase reference context and keeps its own DEX feed and session state.
 
 ## Hosting
 

@@ -152,7 +152,7 @@ def contract_frame(archive, asset, now):
     return contract_rows_frame(archive.forecasts.values(), archive.settled(), asset, now)
 
 
-def contract_rows_frame(records, outcomes, asset, now):
+def contract_rows_frame(records, outcomes, asset, now, experimental=False):
     rows = []
     for forecast in records:
         if forecast["asset"] != asset:
@@ -163,49 +163,84 @@ def contract_rows_frame(records, outcomes, asset, now):
         status = ("Correct" if (probability >= .5) == yes else "Incorrect") if result else (
             "Unverifiable" if pd.Timestamp(forecast["close"]) + pd.Timedelta(days=1) <= now else "Pending"
         )
+        if result and experimental and .45 < probability < .55:
+            status = "Neutral"
         rows.append({**forecast, "issued_at": pd.Timestamp(forecast["as_of"]),
                      "status": status, "official_result": result["result"] if result else None,
                      "settlement_index": result["settlement_index"] if result else None,
+                     "settled_at": result.get("settled_at") if result else None,
                      "brier": (probability - yes) ** 2 if result else None})
     return pd.DataFrame(sorted(rows, key=lambda row: row["issued_at"]))
 
 
-def render_contract_performance(frame, asset, now, group="Validated ML", bounded=False):
+def render_contract_performance(frame, asset, now, group="Validated ML", bounded=False, view=None):
     st.caption(f"{group} · Kalshi contract checkpoints · Verified against official settlement")
     if frame.empty:
         st.info(f"No {group.lower()} forecasts recorded for {asset} yet.")
         return
-    headline(frame, "Recorded-window accuracy" if bounded else "Lifetime live accuracy")
-    rows = []
-    for name, days in WINDOWS.items():
-        window = period(frame, now, days)
-        counts = window.status.value_counts()
-        verified = counts.get("Correct", 0) + counts.get("Incorrect", 0)
-        label = "Available records" if bounded and days is None else name
-        rows.append({"Window": label, "Total": len(window), **{status: counts.get(status, 0) for status in STATUSES},
-                     "Accuracy": counts.get("Correct", 0) / verified if verified else None,
-                     "Brier": window.brier.mean() if verified else None})
-    st.dataframe(pd.DataFrame(rows), hide_index=True,
-                 column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
-    verified = frame.loc[frame.status.isin(STATUSES[:2])].copy()
-    if not verified.empty:
-        verified["Correct"] = verified.status.eq("Correct")
-        st.subheader("Model and checkpoint performance")
-        st.dataframe(verified.groupby(["model_version", "checkpoint"]).agg(
-            Verified=("Correct", "size"), Accuracy=("Correct", "mean"), Brier=("brier", "mean")
-        ), column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+    statuses = (*STATUSES, "Neutral") if group == "Experimental math" else STATUSES
+    if view != "Prediction History":
+        headline(frame, "Recorded-window accuracy" if bounded else "Lifetime live accuracy")
+        rows = []
+        for name, days in WINDOWS.items():
+            window = period(frame, now, days)
+            counts = window.status.value_counts()
+            decided = counts.get("Correct", 0) + counts.get("Incorrect", 0)
+            verified = decided + counts.get("Neutral", 0)
+            label = "Available records" if bounded and days is None else name
+            rows.append({"Window": label, "Total": len(window), **{status: counts.get(status, 0) for status in statuses},
+                         "Accuracy": counts.get("Correct", 0) / decided if decided else None,
+                         "Directional coverage": decided / verified if verified else None,
+                         "Brier": window.brier.mean() if verified else None})
+        st.dataframe(pd.DataFrame(rows), hide_index=True,
+                     column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+        verified = frame.loc[frame.official_result.notna()].copy()
+        if not verified.empty:
+            verified["Correct"] = verified.status.eq("Correct").astype(float).where(verified.status.ne("Neutral"))
+            st.subheader("Model and checkpoint performance")
+            st.dataframe(verified.groupby(["model_version", "checkpoint"]).agg(
+                Verified=("Correct", "size"), Accuracy=("Correct", "mean"), Brier=("brier", "mean")
+            ), column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
+        if not verified.empty:
+            target = verified.official_result.eq("yes").astype(int)
+            probability = verified.probability_yes.clip(1e-12, 1 - 1e-12)
+            st.metric("Verified log loss", f"{(-target * np.log(probability) - (1-target) * np.log1p(-probability)).mean():.4f}")
+            bucket = pd.cut(probability, bins=np.linspace(0, 1, 11), include_lowest=True)
+            calibration_rows = verified.assign(predicted=probability, actual=target, bucket=bucket)
+            st.dataframe(calibration_rows.groupby("bucket", observed=True).agg(
+                Count=("actual", "size"), Predicted=("predicted", "mean"), Observed=("actual", "mean")
+            ).reset_index().assign(bucket=lambda x: x.bucket.astype(str)), hide_index=True)
+            if "market_midpoint" in verified:
+                matched = verified.loc[verified.market_midpoint.notna()]
+                if not matched.empty:
+                    actual = matched.official_result.eq("yes").astype(int)
+                    market_brier = (matched.market_midpoint - actual).pow(2).mean()
+                    st.caption(f"Matched contracts {len(matched)} · Oracle Brier {matched.brier.mean():.4f} · "
+                               f"Kalshi midpoint Brier {market_brier:.4f}")
+        if view == "Model Performance":
+            return
     st.caption("Unverifiable indicates that Atlas has no verified settlement 24 hours after close. "
                "The status can update if an official result becomes available.")
     st.subheader("Prediction history")
-    status = st.selectbox("Status", ("All", *STATUSES))
+    status = st.selectbox("Status", ("All", *statuses))
     query = st.text_input("Search prediction ID, ticker, date or model").strip()
     filtered = frame if status == "All" else frame.loc[frame.status.eq(status)]
     if query:
         fields = filtered[["id", "ticker", "as_of", "model_version"]].astype(str)
         filtered = filtered.loc[fields.apply(lambda column: column.str.contains(query, case=False, regex=False)).any(axis=1)]
     st.dataframe(filtered.tail(500).iloc[::-1], hide_index=True)
+    group_slug = group.lower().replace(" ", "-")
     st.download_button("Export matching predictions CSV", filtered.to_csv(index=False),
-                       f"oracle-{asset}-{group.lower().replace(chr(32), chr(45))}.csv", "text/csv")
+                       f"oracle-{asset}-{group_slug}.csv", "text/csv")
+
+    verified_export = filtered.loc[filtered.official_result.notna()].rename(columns={
+        "checkpoint": "checkpoint_minutes", "close": "close_at", "official_result": "result"})
+    fields = ["ticker", "asset", "checkpoint_minutes", "model_version", "issued_at", "close_at",
+              "settled_at", "probability_yes", "result", "market_midpoint", "reference_price", "target"]
+    if not verified_export.empty:
+        st.download_button("Export verified forecasts for probability audit",
+                           verified_export.reindex(columns=fields).to_csv(index=False),
+                           f"oracle-{asset}-{group_slug}-audit.csv", "text/csv")
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -215,7 +250,7 @@ def history_snapshot(base, token, asset):
     return read_snapshot(base, token, asset)
 
 
-def kalshi_performance(asset, now):
+def kalshi_performance(asset, now, view=None):
     from live_ui import server_opt_in
     from market_dashboard import setting
     from oracle_contract_service import archive_path
@@ -225,7 +260,7 @@ def kalshi_performance(asset, now):
     st.header("ORACLE PERFORMANCE & PREDICTION LOG")
     group = st.radio("Kalshi prediction records", ["Experimental math", "Validated ML"], horizontal=True)
     experimental = group == "Experimental math"
-    records, outcomes, bounded = [], {}, False
+    records, outcomes, bounded, attempts = [], {}, False, []
     root = archive_path(setting)
     base, token = setting("ATLAS_ORACLE_HISTORY_URL"), setting("ATLAS_ORACLE_HISTORY_TOKEN")
     if root:
@@ -233,6 +268,8 @@ def kalshi_performance(asset, now):
             archive = contract_archive(root)
             journal = quant_archive(root).forecasts if experimental else archive.forecasts
             records, outcomes = journal.values(), archive.settled()
+            if experimental and view != "Prediction History":
+                attempts = [row for row in quant_archive(root).coverage.values() if row["asset"] == asset]
         except (ValueError, OSError):
             st.warning("Local prediction history is unavailable.")
     elif base and token:
@@ -257,12 +294,17 @@ def kalshi_performance(asset, now):
             indexed.update({row["id"]: row for row in records})
             records = list(indexed.values())
             outcomes = {**settled, **outcomes}
-    frame = contract_rows_frame(records, outcomes, asset, now)
+    frame = contract_rows_frame(records, outcomes, asset, now, experimental=experimental)
     if experimental and not frame.empty:
         versions = frame.model_version.drop_duplicates().iloc[::-1].tolist()
         version = st.selectbox("Research model version", versions)
         frame = frame.loc[frame.model_version.eq(version)]
-    render_contract_performance(frame, asset, now, group, bounded)
+        attempts = [row for row in attempts if row["model_version"] == version]
+    if attempts and view != "Prediction History":
+        issued = set(frame["id"]) if not frame.empty else set()
+        missing = {row["id"] for row in attempts} - issued
+        st.caption(f"Recorded abstentions · {len(missing)} checkpoints without an issued forecast")
+    render_contract_performance(frame, asset, now, group, bounded, view)
 
 
 def performance_panel(asset, mode):
