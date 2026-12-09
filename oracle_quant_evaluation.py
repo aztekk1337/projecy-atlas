@@ -5,6 +5,7 @@ import json
 
 from oracle_contract_service import ContractArchive
 from oracle_jsonl import utc
+from oracle_quant_adapter import LIVE_VERSION
 from oracle_quant_capture import QuantArchive, paired_quotes
 from oracle_quant_quotes import evaluate
 from oracle_quant_validation import compare
@@ -13,9 +14,11 @@ from oracle_quant_validation import compare
 def settlement_report(quant, archive, asset, level, start):
     outcomes = archive.settled()
     all_rows = [row for row in quant.forecasts.values()
-                if row["asset"] == asset and row["checkpoint"] == level and utc(row["as_of"]) >= start]
+                if row["asset"] == asset and row["checkpoint"] == level
+                and row["model_version"] == LIVE_VERSION and utc(row["as_of"]) >= start]
     attempts = {row["id"] for row in quant.coverage.values()
-                if row["asset"] == asset and row["checkpoint"] == level and utc(row["as_of"]) >= start}
+                if row["asset"] == asset and row["checkpoint"] == level
+                and row["model_version"] == LIVE_VERSION and utc(row["as_of"]) >= start}
     attempts.update(row["id"] for row in all_rows)
     report = {"attempted": len(attempts), "forecasted": len(all_rows), "comparisons": {}}
     verified = [row for row in all_rows if row["ticker"] in outcomes]

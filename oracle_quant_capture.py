@@ -4,8 +4,16 @@ from pathlib import Path
 
 from oracle_contract_model import CHECKPOINTS, checkpoint
 from oracle_jsonl import Journal
-from oracle_quant_adapter import shadow_forecast
-from oracle_quant_math import VERSION
+from oracle_quant_adapter import LIVE_VERSION, live_forecast
+
+
+def research_row(terms, now, estimate):
+    level = checkpoint((terms.closes - now).total_seconds())
+    if level not in CHECKPOINTS:
+        return None
+    return {**terms.as_record(), **estimate, "id": f"{terms.ticker}:{level}m:{LIVE_VERSION}",
+            "checkpoint": level, "as_of": now, "model_version": LIVE_VERSION,
+            "source": "Authorized CF Benchmarks"}
 
 
 class QuantArchive:
@@ -16,25 +24,22 @@ class QuantArchive:
         self.quotes = Journal(root / "quant-book-samples.jsonl")
 
     def record(self, terms, ticks, quote, now, champion=None):
-        level = checkpoint((terms.closes - now).total_seconds())
-        if level not in CHECKPOINTS:
+        if checkpoint((terms.closes - now).total_seconds()) not in CHECKPOINTS:
             return
-        key = f"{terms.ticker}:{level}m:{VERSION}"
-        estimate = shadow_forecast(terms, ticks, now)
-        row = {**terms.as_record(), "id": key, "checkpoint": level, "as_of": now,
-               "model_version": VERSION, "source": "Authorized CF Benchmarks",
-               **estimate}
+        estimate = live_forecast(terms, ticks, now)
+        self.record_estimate(terms, quote, now, estimate, champion)
+
+    def record_estimate(self, terms, quote, now, estimate, champion=None):
+        row = research_row(terms, now, estimate)
+        if row is None:
+            return
         if estimate["status"] != "research_only_unvalidated":
-            self.coverage.put(key, row)
+            self.coverage.put(row["id"], row)
             return
-        last = next(tick for tick in reversed(ticks) if tick["source_ms"] == estimate["source_ms"])
         market = quote.get("research_book")
         clean_quote = market and market["received"] <= now.timestamp()
-        self.forecasts.put(key, {**row, "received": last["received"], "champion_probability": champion,
-                                  "market_midpoint": market["mid"] if clean_quote else None,
-                                  "observed_count": 60 - estimate["remaining"],
-                                  "observed_sum": (float(last["window"]["value"]) * (60 - estimate["remaining"])
-                                                   if estimate["remaining"] < 60 else 0.)})
+        self.forecasts.put(row["id"], {**row, "champion_probability": champion,
+                                       "market_midpoint": market["mid"] if clean_quote else None})
 
     def record_quote(self, terms, quote, ticks, now, champion, estimate_at):
         book = quote.get("research_book")

@@ -76,9 +76,9 @@ def post(url, embed, opener=None):
 
 
 class Outbox:
-    def __init__(self, root, url, sender=post, clock=time.time):
-        self.events = Journal(root / "discord-outbox.jsonl")
-        self.delivery = Journal(root / "discord-delivery.jsonl")
+    def __init__(self, root, url, sender=post, clock=time.time, journal=Journal):
+        self.events = journal(root / "discord-outbox.jsonl")
+        self.delivery = journal(root / "discord-delivery.jsonl")
         self.url, self.sender, self.clock = webhook_url(url), sender, clock
         self.pending = {}
         self.offset = 0

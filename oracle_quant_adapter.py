@@ -48,3 +48,77 @@ def shadow_forecast(terms,ticks,now,simulate=False):
                 "sigma_dollars_per_sqrt_second":sigma,"simulation":simulation,**asdict(est)}
     except (AttributeError,KeyError,TypeError,ValueError,OverflowError,ZeroDivisionError) as exc:
         return {"status":"unavailable","reason":str(exc)}
+
+
+LIVE_VERSION = "atlas-cf-live-math-v1"
+
+
+def live_forecast(terms, ticks, now, simulate=True):
+    """Use fresh authorized 1 Hz observations, preserving actual elapsed time."""
+    import numpy as np
+
+    from oracle_quant_math import timed_settlement
+
+    def unavailable(reason):
+        return {"status": "unavailable", "reason": reason}
+
+    if terms is None or not terms.opened <= now < terms.closes:
+        return unavailable("Waiting for an active contract with verified official terms.")
+    at = now.timestamp()
+    close = terms.closes.timestamp()
+    try:
+        visible = sorted((item for item in ticks if
+                          at - 90 <= item["source_ms"] / 1000 <= item["received"] <= at),
+                         key=lambda item: item["source_ms"])
+        if not visible or at - visible[-1]["source_ms"] / 1000 > 3:
+            return unavailable("Waiting for a fresh authorized CF Benchmarks 1 Hz observation.")
+        last = visible[-1]
+        stamps = np.asarray([item["source_ms"] / 1000 for item in visible])
+        if len(stamps) < 30 or stamps[-1] - stamps[0] < 28:
+            return unavailable(f"Volatility warming up: {len(stamps)} of at least 30 reference ticks.")
+        elapsed = np.diff(stamps)
+        if np.any(elapsed <= 0) or np.any(elapsed > 3):
+            # Keep the most recent uninterrupted segment after an exchange gap.
+            bad = np.flatnonzero((elapsed <= 0) | (elapsed > 3))
+            visible = visible[int(bad[-1]) + 1:]
+            stamps = stamps[int(bad[-1]) + 1:]
+            if len(stamps) < 30 or stamps[-1] - stamps[0] < 28:
+                return unavailable("Reference sequence has a gap. Waiting for 30 recent ticks to measure volatility.")
+            elapsed = np.diff(stamps)
+        prices = np.asarray([item["price"] for item in visible], dtype=float)
+        if not np.isfinite(prices).all() or np.any(prices <= 0):
+            return unavailable("Reference tick prices are invalid.")
+        increments = np.diff(prices) ** 2 / elapsed
+        variance = float(increments[0])
+        for squared, dt in zip(increments[1:], elapsed[1:]):
+            decay = 2 ** (-float(dt) / 30.)
+            variance = decay * variance + (1 - decay) * float(squared)
+        if not math.isfinite(variance) or variance <= 0:
+            return unavailable("Reference volatility is zero or unavailable.")
+        source = float(stamps[-1])
+        observed_count, observed_sum = 0, 0.
+        # The settlement sample grid consists of the 60 seconds ending at close.
+        if source >= close - 59 or at >= close - 59:
+            window = last.get("window")
+            if not isinstance(window, dict):
+                return unavailable("Waiting for the official partial settlement window.")
+            count, start, end = (window.get("window_size"), window.get("window_start_ts_ms"),
+                                 window.get("window_end_ts_exclusive"))
+            if (type(count) is not int or not 1 <= count < 60
+                    or type(start) is not int or type(end) is not int
+                    or start != int((close - 60) * 1000)
+                    or not last["source_ms"] - 1000 <= end <= int(close * 1000) + 1
+                    or abs((close - 60 + count) - source) >= 1
+                    or close - (59 - count) <= source):
+                return unavailable("Official partial settlement count or quarter-hour boundary does not match.")
+            observed_count = count
+            observed_sum = float(window["value"]) * count
+        times = np.arange(close - (59 - observed_count), close + .5) - source
+        est, simulation = timed_settlement(float(prices[-1]), float(terms.target), math.sqrt(variance),
+                                           terms.precision, times, observed_sum, simulate=simulate)
+        return {**asdict(est), "status": "research_only_unvalidated", "model": LIVE_VERSION,
+                "source_ms": last["source_ms"], "received": last["received"], "as_of": now.isoformat(),
+                "observed_count": observed_count, "observed_sum": observed_sum,
+                "sigma_dollars_per_sqrt_second": math.sqrt(variance), "simulation": simulation}
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        return unavailable(f"Reference inputs failed validation: {exc}")

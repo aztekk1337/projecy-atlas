@@ -15,6 +15,16 @@ from oracle_feed import ASSETS
 from oracle_jsonl import Journal, utc, utc_now
 
 
+def verified_settlement(candidate, result, now):
+    if not result or utc(result["settled_at"]) > now:
+        return None
+    terms = official_terms(candidate["asset"], {**result, "floor_strike": result["target"]})
+    if (terms is None or terms.as_record() != {key: candidate[key] for key in terms.as_record()}
+            or (decimal(result["settlement_index"]) >= terms.target) != (result["result"] == "yes")):
+        return None
+    return {**result, "close": terms.closes.isoformat()}
+
+
 class ContractArchive:
     def __init__(self, root):
         root = Path(root)
@@ -60,15 +70,9 @@ class ContractArchive:
                 if exc.code == 404:
                     continue
                 raise
-            if not result:
-                continue
-            terms = official_terms(candidate["asset"], {**result, "floor_strike": result["target"]})
-            if (terms is None or terms.as_record() != {key: candidate[key] for key in terms.as_record()}
-                    or utc(result["settled_at"]) > now
-                    or (decimal(result["settlement_index"]) >= terms.target) != (result["result"] == "yes")):
-                continue
-            # Persist the official market result and reported index, never a local estimate.
-            self.settlements.put(ticker, {**result, "close": terms.closes.isoformat()})
+            verified = verified_settlement(candidate, result, now)
+            if verified:
+                self.settlements.put(ticker, verified)
 
     def settled(self):
         return {row["ticker"]: row for row in self.settlements.values()}
