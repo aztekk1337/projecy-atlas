@@ -88,7 +88,9 @@ def kalshi_service(get=os.environ.get):
     key, pem = get("ATLAS_KALSHI_KEY_ID"), get("ATLAS_KALSHI_PRIVATE_KEY")
     if key and pem:
         research = str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true"
-        return KalshiStream(key, pem.replace("\\n", "\n"), research=research).start()
+        return KalshiStream(key, pem.replace("\\n", "\n"), research=research,
+                            reference=str(get("ATLAS_CFBENCHMARKS_AUTHORIZED", "")).strip().lower() == "true",
+                            fast_reference=str(get("ATLAS_CFBENCHMARKS_5HZ_AUTHORIZED", "")).strip().lower() == "true").start()
     return None
 
 
@@ -144,6 +146,49 @@ class Publisher:
                             f"Oracle V2 · Official Kalshi {result['result'].upper()}",
                             body + f"\nOfficial settlement index ${result['settlement_index']}",
                             GREEN if correct else RED, result["settled_at"])
+
+    def publish_experiments(self):
+        if self.contracts is None:
+            return
+        outcomes = self.contracts.settled()
+        for row in self.contracts.experiments.values():
+            key = row["id"]
+            p = row["probability_yes"]
+            body = (f"**{row['ticker']}** · Coinbase USD proxy · Unvalidated\n"
+                    f"Gaussian YES {p:.1%} · {row['as_of']} · closes {row['close']}\n"
+                    f"Model {row['model_version']} · official settlement uses CF Benchmarks")
+            self.notify("proxy-prediction:" + key, "Oracle experiment · Kalshi contract", body, GOLD, row["as_of"])
+            result = outcomes.get(row["ticker"])
+            if result:
+                actual = result["result"]
+                self.notify("proxy-result:" + key, "Oracle experiment · Official Kalshi result",
+                            body + f"\nOfficial {actual.upper()} · index {result['settlement_index']} USD",
+                            GOLD, result["settled_at"])
+
+    def publish_kalshi_report(self, now):
+        if self.contracts is None:
+            return
+        day = now.date().isoformat()
+        if self.previous("kalshi-report") == {"day": day}:
+            return
+        outcomes = self.contracts.settled()
+        lines = []
+        for label, journal in (("Production", self.contracts.forecasts),
+                               ("Experimental Coinbase proxy", self.contracts.experiments)):
+            forecasts = journal.values()
+            if not forecasts:
+                continue
+            lines.append(f"**{label}**")
+            for days in (1, 7):
+                sample = [row for row in forecasts if utc(row["as_of"]) >= now - timedelta(days=days)]
+                scored = [row for row in sample if row["ticker"] in outcomes]
+                correct = sum((row["probability_yes"] >= .5) == (outcomes[row["ticker"]]["result"] == "yes")
+                              for row in scored)
+                accuracy = f"{correct / len(scored):.1%}" if scored else "—"
+                lines.append(f"Trailing {days}d · {accuracy} · {correct}/{len(scored)} verified · {len(sample)} issued")
+        if lines:
+            self.notify(f"kalshi-accuracy:{day}", "Oracle · Kalshi performance", "\n".join(lines), CRIMSON, now)
+            self.state.put("kalshi-report", {"day": day}, replace=True)
 
     def publish_report(self, now):
         day = now.date().isoformat()
@@ -229,6 +274,8 @@ class Publisher:
                 now = utc_now()
                 self.publish_forecasts(now)
                 self.publish_contracts()
+                self.publish_experiments()
+                self.publish_kalshi_report(now)
                 self.publish_report(now)
                 self.market_alerts(now)
                 self.bloodhunt_alerts(now)

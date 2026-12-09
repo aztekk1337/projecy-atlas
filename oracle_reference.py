@@ -1,0 +1,150 @@
+"""CF Benchmarks subscriptions carried by the existing Kalshi market socket."""
+
+from collections import defaultdict, deque
+import json
+from threading import RLock
+
+CHANNEL = "cfbenchmarks_value"
+FAST = "cfbenchmarks_value_5hz"
+
+
+class ReferenceSubscriptions:
+    def __init__(self, indices, fast=False):
+        self.indices = tuple(indices)
+        self.channels = (CHANNEL, FAST) if fast else (CHANNEL,)
+        self.lock = RLock()
+        self.reset()
+
+    def reset(self):
+        with self.lock:
+            self.pending, self.sids, self.seq, self.available, self.errors = {}, {}, {}, {}, {}
+            self.requested = {}
+            self.ticks = defaultdict(lambda: deque(maxlen=360))
+
+    def start(self, send, now):
+        self.reset()
+        for channel in self.channels:
+            self.subscribe(channel, send, now)
+
+    def subscribe(self, channel, send, now):
+        with self.lock:
+            self.pending[send("subscribe", {"channels": [channel], "index_ids": list(self.indices)})] = (channel, True)
+            self.requested[channel] = now
+
+    def apply(self, message, send, now):
+        """Return whether this frame belongs to a reference subscription."""
+        from market_streams import decimal
+
+        kind = message.get("type")
+        payload = message.get("msg", {})
+        if not isinstance(payload, dict):
+            return False
+        sid = message.get("sid", payload.get("sid"))
+        if not isinstance(sid, int):
+            sid = None
+        with self.lock:
+            channel = self.sids.get(sid)
+            command_id = message.get("id")
+            pending = self.pending.get(command_id) if isinstance(command_id, int) else None
+            if kind == "error" and (pending or channel):
+                if pending:
+                    channel, _ = self.pending.pop(command_id)
+                detail = str(payload.get("msg", payload.get("message", ""))).lower()
+                denied = any(word in detail for word in ("unauthor", "forbidden", "entitle", "permission", "access denied", "not authorized"))
+                code = payload.get("code")
+                self.errors[channel] = ("Access denied" if denied else
+                                        "Index subscription missing" if code == 24 else "Subscription rejected",
+                                        code if type(code) is int else None)
+                return True
+            if kind == "unsubscribed" and channel is None:
+                return False
+            subscribed = payload.get("channel")
+            if kind == "subscribed" and subscribed in self.channels and sid is not None:
+                self.sids[sid] = subscribed
+                if pending:
+                    self.pending.pop(command_id, None)
+                self.pending[send("update_subscription", {"sid": sid, "action": "indexlist"})] = (subscribed, False)
+                return True
+            if kind in tuple(item + "_indexlist" for item in self.channels):
+                active = kind.removesuffix("_indexlist")
+                ids = payload.get("index_ids")
+                if isinstance(ids, list):
+                    self.available[active] = {item for item in ids if isinstance(item, str)}
+                if pending:
+                    self.pending.pop(command_id, None)
+                return True
+            if kind not in self.channels:
+                return False
+            if channel != kind:
+                return True
+            sequence = message.get("seq")
+            old = self.seq.get(sid)
+            if not isinstance(sequence, int) or (old is not None and sequence != old + 1):
+                # Retire only this subscription. The market book and sibling channel remain open.
+                send("unsubscribe", {"sids": [sid]})
+                self.sids.pop(sid, None)
+                self.seq.pop(sid, None)
+                self.errors.pop(kind, None)
+                self.available.pop(kind, None)
+                for key in list(self.ticks):
+                    if key[0] == kind:
+                        del self.ticks[key]
+                self.subscribe(kind, send, now)
+                return True
+            self.seq[sid] = sequence
+            index = payload.get("index_id")
+            if index not in self.indices:
+                return True
+            if kind == FAST:
+                value, source = decimal(payload.get("value_usd")), payload.get("source_ts_ms")
+            else:
+                try:
+                    raw = json.loads(payload.get("data", "{}"))
+                except (TypeError, ValueError):
+                    return True
+                if not isinstance(raw, dict) or raw.get("id") != index or raw.get("type") != "value":
+                    return True
+                value, source = decimal(raw.get("value")), raw.get("time")
+            if value is None or value <= 0 or type(source) is not int or not 0 <= now - source / 1000 <= 30:
+                return True
+            samples = self.ticks[kind, index]
+            if not samples or source > samples[-1]["source_ms"]:
+                samples.append({"price": float(value), "source_ms": source, "received": now,
+                                "window": payload.get("last_60s_windowed_average_15min") if kind == CHANNEL else None})
+            return True
+
+    def view(self, index, now):
+        with self.lock:
+            values = self.ticks.get((CHANNEL, index))
+            if values and 0 <= now.timestamp() - values[-1]["source_ms"] / 1000 <= 3:
+                return list(values)
+            return []
+
+    def diagnostics(self, index, now, connected, socket_error):
+        with self.lock:
+            rows = []
+            for channel in self.channels:
+                samples = self.ticks.get((channel, index), ())
+                latest = samples[-1] if samples else None
+                age = round(now - latest["source_ms"] / 1000, 3) if latest else None
+                error = self.errors.get(channel)
+                if not connected:
+                    label = "Authentication denied" if socket_error in ("HTTP 401", "HTTP 403") else "Socket disconnected"
+                elif error:
+                    label = error[0]
+                elif index in self.available.get(channel, ()) or latest:
+                    label = "Waiting for index ticks" if age is None else "Live" if 0 <= age <= 3 else "Stale data"
+                elif channel in self.available:
+                    label = "Index not offered by channel"
+                elif channel in self.sids.values():
+                    label = "Awaiting index list"
+                elif channel in self.requested and now - self.requested[channel] >= 10:
+                    label = "Subscription acknowledgement timed out"
+                else:
+                    label = "Awaiting subscription acknowledgement"
+                recent = [tick for tick in samples if 0 <= now - tick["received"] <= 10]
+                latency = round((latest["received"] - latest["source_ms"] / 1000) * 1000, 1) if latest else None
+                rows.append({"Channel": channel, "Index": index, "Status": label,
+                             "Latest source age (s)": age, "Latest receipt lag (ms)": latency,
+                             "Ticks in last 10s": len(recent), "Error code": error[1] if error else None})
+            return rows

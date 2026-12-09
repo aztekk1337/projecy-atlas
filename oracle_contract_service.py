@@ -9,7 +9,7 @@ from threading import Thread
 from urllib.error import HTTPError
 
 from market_streams import decimal, retry_after
-from oracle_contract_data import BenchmarkStream, official_terms, settlement
+from oracle_contract_data import official_terms, settlement
 from oracle_contract_model import CHECKPOINTS, checkpoint, features, train
 from oracle_feed import ASSETS
 from oracle_jsonl import Journal, utc, utc_now
@@ -22,6 +22,7 @@ class ContractArchive:
         self.samples = Journal(root / "kalshi-inputs.jsonl")
         self.settlements = Journal(root / "kalshi-settlements.jsonl")
         self.forecasts = Journal(root / "kalshi-forecasts.jsonl")
+        self.experiments = Journal(root / "kalshi-coinbase-research.jsonl")
         self.resolve_offset = 0
 
     def inputs(self, terms, now, fields):
@@ -41,7 +42,7 @@ class ContractArchive:
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in (*shadow, *self.samples.values()):
+        for row in (*shadow, *self.experiments.values(), *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -103,9 +104,10 @@ def publishable(archive, terms, ticks, quote, now, model):
 
 
 class ContractWorker:
-    def __init__(self, archive, market, benchmark, quant=None, capture_books=False):
+    def __init__(self, archive, market, benchmark, quant=None, capture_books=False, proxy_feed=None):
         self.archive, self.market, self.benchmark = archive, market, benchmark
         self.quant = quant
+        self.proxy_feed = proxy_feed
         self.capture_books = capture_books
         self.previous_estimates = {}
         self.previous_books = {}
@@ -136,9 +138,20 @@ class ContractWorker:
                 continue
             seconds = (terms.closes - now).total_seconds()
             bucket = terms.ticker, int(seconds // 10)
-            if self.last_sample.get(asset) == bucket and not self.quant:
+            if self.last_sample.get(asset) == bucket and not self.quant and not self.proxy_feed:
                 continue
-            ticks = self.benchmark.view(terms.index, now)
+            ticks = (self.benchmark.view(terms.index, now) if self.benchmark is not None
+                     else self.market.reference_ticks(terms.index, now))
+            if not ticks and self.proxy_feed is not None:
+                from oracle_coinbase_proxy import proxy_forecast, save_proxy
+                try:
+                    if checkpoint(seconds) is not None:
+                        snapshot = self.proxy_feed.latest(asset)
+                        estimate = proxy_forecast(terms, snapshot, now)
+                        if estimate:
+                            save_proxy(self.archive, terms, now, checkpoint(seconds), estimate)
+                except (ValueError, OSError, TypeError) as error:
+                    print(f"Oracle Coinbase experiment {asset}: {type(error).__name__}", flush=True)
             volume = quote.get("volume_observation")
             vector = features(terms, ticks, volume, now)
             model = self.models.get(asset)
@@ -189,18 +202,15 @@ def archive_path(get=os.environ.get):
             or get("ATLAS_DISCORD_STATE_DIR"))
 
 
-def start_contract_worker(market, root, get=os.environ.get):
-    if not market or not root or str(get("ATLAS_CFBENCHMARKS_AUTHORIZED", "")).lower().strip() != "true":
+def start_contract_worker(market, root, get=os.environ.get, feed=None):
+    if not market or not root:
         return None
-    key, pem = get("ATLAS_KALSHI_KEY_ID"), get("ATLAS_KALSHI_PRIVATE_KEY")
-    if not key or not pem:
-        return None
-    stream = BenchmarkStream(key, pem).start()
     quant = None
     if str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true":
         from oracle_quant_capture import QuantArchive
         quant = QuantArchive(root)
     capture_books = str(get("ATLAS_QUANT_BOOK_RECORDING_AUTHORIZED", "")).strip().lower() == "true"
-    worker = ContractWorker(ContractArchive(root), market, stream, quant, capture_books)
+    proxy = feed if str(get("ATLAS_COINBASE_CONTRACT_RESEARCH", "")).strip().lower() == "true" else None
+    worker = ContractWorker(ContractArchive(root), market, None, quant, capture_books, proxy)
     Thread(target=worker.run, name="oracle-contract-worker", daemon=True).start()
     return worker

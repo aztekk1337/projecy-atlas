@@ -2,6 +2,8 @@
 import argparse
 from datetime import datetime, timezone
 import os
+import json
+import time
 
 import psycopg
 
@@ -10,8 +12,13 @@ from oracle_storage import open_ledger, settings
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "check-collector"))
+    parser.add_argument("action", choices=("init", "check-collector", "check-reference"))
+    parser.add_argument("--seconds", type=int, default=15, help="Reference probe duration (1–120 seconds)")
     args = parser.parse_args()
+    if args.action == "check-reference":
+        if not 1 <= args.seconds <= 120:
+            parser.error("--seconds must be between 1 and 120")
+        raise SystemExit(check_reference(args.seconds))
     config = settings()
     if not config:
         parser.exit(1, "Configure ATLAS_ORACLE_DATA_DIR or ATLAS_ORACLE_DATABASE_URL.\n")
@@ -27,6 +34,36 @@ def main():
     except (psycopg.Error, OSError, ValueError) as exc:
         parser.exit(1, f"Oracle storage operation failed ({type(exc).__name__}).\n")
     print("Oracle storage check passed.")
+
+
+def check_reference(seconds):
+    from atlas_discord import kalshi_service
+    from oracle_contract_data import INDICES
+    from oracle_reference import CHANNEL
+
+    if os.getenv("ATLAS_KALSHI_AUTHORIZED", "").strip().lower() != "true":
+        print("Kalshi market data authorization is disabled.")
+        return 1
+    if not os.getenv("ATLAS_KALSHI_KEY_ID") or not os.getenv("ATLAS_KALSHI_PRIVATE_KEY"):
+        print("Kalshi signing configuration is missing.")
+        return 1
+    if os.getenv("ATLAS_CFBENCHMARKS_AUTHORIZED", "").strip().lower() != "true":
+        print("CF Benchmarks authorization is disabled in server configuration.")
+        return 1
+    try:
+        service = kalshi_service()
+    except (TypeError, ValueError):
+        print("Kalshi signing configuration is invalid.")
+        return 1
+    try:
+        time.sleep(seconds)
+        now = datetime.now(timezone.utc)
+        rows = [row for index in INDICES.values() for row in service.reference_diagnostics(index, now)]
+        print(json.dumps(rows, indent=2))
+        return int(not rows or any(row["Status"] != "Live" for row in rows if row["Channel"] == CHANNEL))
+    finally:
+        service.stop.set()
+        service.wakeup.set()
 
 
 if __name__ == "__main__":

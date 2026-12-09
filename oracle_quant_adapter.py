@@ -4,9 +4,9 @@ Does not change the existing production model, archive or Discord.
 """
 from dataclasses import asdict
 import math
-from oracle_quant_math import gaussian, ewma_dollar_vol
+from oracle_quant_math import gaussian, ewma_dollar_vol, monte_carlo
 
-def shadow_forecast(terms,ticks,now):
+def shadow_forecast(terms,ticks,now,simulate=False):
     try:
         now_s=now.timestamp()
         if not terms.opened<=now<terms.closes or not ticks:
@@ -41,8 +41,10 @@ def shadow_forecast(terms,ticks,now):
             total=float(window["value"])*observed
         est=gaussian(float(last["price"]),float(terms.target),seconds,
                      observed,total,sigma,terms.precision)
+        simulation = monte_carlo(float(last["price"]), float(terms.target), seconds, observed, total,
+                                 sigma, terms.precision, paths=1024, df=5) if simulate else None
         return {"status":"research_only_unvalidated","ticker":terms.ticker,
                 "as_of":now.isoformat(),"source_ms":last["source_ms"],
-                "sigma_dollars_per_sqrt_second":sigma,**asdict(est)}
+                "sigma_dollars_per_sqrt_second":sigma,"simulation":simulation,**asdict(est)}
     except (AttributeError,KeyError,TypeError,ValueError,OverflowError,ZeroDivisionError) as exc:
         return {"status":"unavailable","reason":str(exc)}
