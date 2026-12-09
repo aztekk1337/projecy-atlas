@@ -116,8 +116,9 @@ class WebSocketRecoveryTests(TestCase):
                         sid = params["sid"]
                         channel = next((name for name, value in sids.items() if value == sid), None)
                         if channel:
+                            seq[sid] += 1
                             ws.send(json.dumps({"type": channel + "_indexlist", "id": message["id"],
-                                                "msg": {"index_ids": ["BRTI"]}}))
+                                                "sid": sid, "seq": seq[sid], "msg": {"index_ids": ["BRTI"]}}))
                 except TimeoutError:
                     pass
                 except ConnectionClosed:
@@ -158,6 +159,7 @@ class WebSocketRecoveryTests(TestCase):
                 self.assertEqual(accepted, [True, True])
                 self.assertEqual(scoped, [FAST])
                 self.assertEqual(rows[0]["Socket reconnects"], 1)
+                self.assertTrue(all(row["Sequence recoveries"] == 0 for row in rows))
             finally:
                 stream.stop.set()
                 worker.join(timeout=3)
