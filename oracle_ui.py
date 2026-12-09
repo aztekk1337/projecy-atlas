@@ -74,10 +74,14 @@ def oracle_panel():
         a.button("Paper YES", disabled=True, width="stretch")
         b.button("Paper NO", disabled=True, width="stretch")
     else:
-        view = st.radio("Oracle view", ["Live chart", "Performance & prediction log", "Infrastructure health"],
+        view = st.radio("Oracle view", ["Live chart", "Performance & prediction log", "Model laboratory", "Infrastructure health"],
                         horizontal=True, key="oracle_performance_view")
         if problem:
             st.warning(problem)
+        if view == "Model laboratory":
+            from oracle_quant_ui import quant_panel
+            quant_panel(asset)
+            return
         if view == "Infrastructure health":
             from infrastructure_health import infrastructure_panel
             infrastructure_panel(asset)

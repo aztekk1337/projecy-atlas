@@ -261,10 +261,11 @@ class CoinbaseStream(MarketSocket):
 
 
 class KalshiStream(MarketSocket):
-    def __init__(self, key_id, pem, dial=connect, discover=None):
+    def __init__(self, key_id, pem, dial=connect, discover=None, research=False):
         key = serialization.load_pem_private_key(pem.encode(), password=None)
         kalshi_headers(key_id, key)  # Validate algorithm before starting a thread.
         super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), dial=dial)
+        self.research = research
         self.discover = discover or (lambda asset: kalshi_markets(asset, self.throttled))
         self.discovery_retry_at = 0
         self.contracts, self.discovery_error = {}, {}
@@ -282,6 +283,7 @@ class KalshiStream(MarketSocket):
 
     def reset(self):
         self.books, self.sequences, self.tickers, self.trades = {}, {}, {}, {}
+        self.book_flow, self.trade_flow = {}, {}
 
     def throttled(self, retry):
         with self.lock:
@@ -397,7 +399,16 @@ class KalshiStream(MarketSocket):
                 if asset is not None:
                     self.record_latency(asset, payload, received)
             elif kind == "trade":
-                self.trades[ticker] = event(payload, payload, received)
+                observation = event(payload, payload, received)
+                self.trades[ticker] = observation
+                count = decimal(payload.get("count_fp"))
+                trade_id, side = payload.get("trade_id"), payload.get("taker_side")
+                if (self.research and isinstance(trade_id, str) and count is not None and count > 0
+                        and side in ("yes", "no") and observation["source"] is not None):
+                    flow = self.trade_flow.setdefault(ticker, deque(maxlen=256))
+                    if not any(item[0] == trade_id for item in flow):
+                        flow.append((trade_id, observation["source"], received,
+                                     float(count) if side == "yes" else -float(count)))
             elif kind in ("orderbook_snapshot", "orderbook_delta"):
                 sid, seq = message.get("sid"), message.get("seq")
                 if not isinstance(seq, int) or not isinstance(sid, int):
@@ -409,6 +420,7 @@ class KalshiStream(MarketSocket):
                     raise RecoverStream("Kalshi book sequence gap")
                 self.sequences[sid] = seq
                 if kind == "orderbook_snapshot":
+                    self.book_flow.pop(ticker, None)
                     self.books[ticker] = (levels(payload.get("yes_dollars_fp", []), 1),
                                           levels(payload.get("no_dollars_fp", []), 1),
                                           event(None, payload, received))
@@ -418,6 +430,7 @@ class KalshiStream(MarketSocket):
                     side = payload.get("side")
                     if price is None or not 0 <= price <= 1 or delta is None or side not in ("yes", "no"):
                         raise RecoverStream("Invalid Kalshi book update")
+                    previous_top = self.research_top(yes, no) if self.research else None
                     book = yes if side == "yes" else no
                     total = book.get(price, 0) + delta
                     if total < 0:
@@ -426,7 +439,44 @@ class KalshiStream(MarketSocket):
                         book[price] = total
                     else:
                         book.pop(price, None)
-                    self.books[ticker] = (yes, no, event(None, payload, received))
+                    observation = event(None, payload, received)
+                    self.books[ticker] = (yes, no, observation)
+                    latest_top = self.research_top(yes, no) if previous_top else None
+                    if previous_top and latest_top and observation["source"] is not None:
+                        from oracle_quant_math import order_flow
+                        flow = self.book_flow.setdefault(ticker, deque(maxlen=256))
+                        flow.append((observation["source"], received, order_flow(previous_top, latest_top)))
+
+    @staticmethod
+    def research_top(yes, no):
+        if not yes or not no:
+            return None
+        bid, no_bid = max(yes), max(no)
+        ask = 1 - no_bid
+        if not 0 < bid <= ask:
+            return None
+        return float(bid), float(ask), float(yes[bid]), float(no[no_bid])
+
+    @staticmethod
+    def research_book(yes, no, book, now):
+        if (not book or not yes or not no or book["source"] is None
+                or not 0 <= now - book["received"] <= 2):
+            return None
+        from oracle_quant_math import book_features
+
+        bid, no_bid = max(yes), max(no)
+        try:
+            features = book_features(float(bid), float(1 - no_bid),
+                                     float(yes[bid]), float(no[no_bid]))
+        except ValueError:
+            return None
+        bid_depth = sum(yes[key] for key in sorted(yes, reverse=True)[:5])
+        ask_depth = sum(no[key] for key in sorted(no, reverse=True)[:5])
+        return {**features, "yes_bid": float(bid), "no_bid": float(no_bid),
+                "bid_size": float(yes[bid]), "ask_size": float(no[no_bid]),
+                "bid_depth_5": float(bid_depth), "ask_depth_5": float(ask_depth),
+                "imbalance_5": float((bid_depth - ask_depth) / (bid_depth + ask_depth)),
+                "source": book["source"], "received": book["received"]}
 
     def view(self, asset, now=None):
         now = time.time() if now is None else now
@@ -457,8 +507,19 @@ class KalshiStream(MarketSocket):
                       for k, v in (("yes_bid", yes_bid), ("yes_ask", yes_ask),
                                    ("no_bid", no_bid), ("no_ask", no_ask))}
             raw_volume = decimal(quote["value"].get("volume_fp")) if quote else None
-            volume = ({"volume": float(raw_volume), "source": quote["source"]}
+            volume = ({"volume": float(raw_volume), "source": quote["source"], "received": quote["received"]}
                       if raw_volume is not None and raw_volume >= 0 and self.connected else None)
+            research = self.research_book(yes, no, book, now) if self.research and status == "Live" else None
+            if research:
+                flows = [value for source, received, value in self.book_flow.get(ticker, ())
+                         if now - 5 <= source <= received <= now]
+                trades = [signed for _, source, received, signed in self.trade_flow.get(ticker, ())
+                          if now - 5 <= source <= received <= now]
+                research.update({"flow_as_of": now, "observed_ofi_5s": sum(flows) if flows else None,
+                                 "trade_intensity_5s": len(trades) / 5 if trades else None,
+                                 "signed_trade_volume_5s": sum(trades) if trades else None,
+                                 "largest_observed_trade_5s": max(map(abs, trades)) if trades else None})
             return {"contract": dict(contract), "status": status, "event": observation,
+                    "research_book": research,
                     "volume_observation": volume,
                     "trade": self.trades.get(ticker), "error": self.error, **prices}

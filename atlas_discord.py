@@ -87,7 +87,8 @@ def kalshi_service(get=os.environ.get):
         return None
     key, pem = get("ATLAS_KALSHI_KEY_ID"), get("ATLAS_KALSHI_PRIVATE_KEY")
     if key and pem:
-        return KalshiStream(key, pem.replace("\\n", "\n")).start()
+        research = str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true"
+        return KalshiStream(key, pem.replace("\\n", "\n"), research=research).start()
     return None
 
 

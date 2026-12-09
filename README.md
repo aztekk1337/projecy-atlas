@@ -32,6 +32,7 @@ ATLAS, BLOODHUNT and ORACLE use separate conditional navigation panels. Switchin
 Shared responsive styles target phone widths up to 700 px, with three compact module controls, 44 px touch targets, wrapping metric cards, safe-area padding, 16 px input text and reduced chart scroll capture. At very narrow widths, ordinary columns stack. Oracle and Kalshi sit side by side in compact cards. Automated smoke tests check style injection and navigation; browser/device visual checks are separate.
 
 See [Oracle V2 contract mode](infra/oracle-v2.md) for settlement alignment, historical validation, and Discord deployment.
+See [Quant V3 research](infra/quant-v3.md) for opt-in collection, local JSONL deployment, and holdout evaluation.
 
 ## Oracle crypto research
 
