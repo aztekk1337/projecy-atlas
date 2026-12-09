@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from oracle_contract_model import CHECKPOINTS
+from oracle_factors import factor_snapshot
 from oracle_jsonl import Journal
 from oracle_multi_signal import capture
 from oracle_quant_adapter import LIVE_VERSION, live_forecast
@@ -50,6 +51,7 @@ class QuantArchive:
         if research_checkpoint((terms.closes - now).total_seconds()) is None:
             return
         estimate = live_forecast(terms, ticks, now)
+        estimate["factors"] = factor_snapshot(terms, ticks, quote, estimate, now)
         self.record_estimate(terms, quote, now, estimate, champion)
 
     def record_estimate(self, terms, quote, now, estimate, champion=None):

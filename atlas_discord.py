@@ -54,6 +54,8 @@ def forecast_event(row, resolved=False):
 
 
 def research_event(row, outcome=None, volatile=False):
+    from oracle_quant_adapter import settlement_call
+
     key = "cf-math-result:" if outcome else "cf-math-prediction:"
     event_id = key + row["id"]
     p = row["probability_yes"]
@@ -64,11 +66,19 @@ def research_event(row, outcome=None, volatile=False):
     if simulation := row.get("simulation"):
         q = simulation["probability_yes"]
         body += f"\nStudent-t Monte Carlo YES {q:.1%} · NO {1-q:.1%}"
+    measured = (row.get("factors") or {}).get("measured", {})
+    if measured:
+        main = [f"{label} {measured[label]['value']:+.4g}"
+                for label in ("Distance to target", "EWMA volatility", "Partial settlement average")
+                if label in measured]
+        call = settlement_call(p)
+        body += f"\n{row['asset']} call · {call} · " + " · ".join(main)
     if volatile:
         body += "\nTemporary record. A process restart can interrupt tracking."
     if outcome:
         actual = outcome["result"] == "yes"
-        judgment = ("Neutral" if .45 < p < .55 else "Correct" if (p >= .55) == actual else "Incorrect")
+        call = settlement_call(p)
+        judgment = "Neutral" if call == "NEUTRAL" else "Correct" if (call == "YES") == actual else "Incorrect"
         body += (f"\nOfficial Kalshi {outcome['result'].upper()} · settlement index {outcome['settlement_index']} USD"
                  f" · {judgment}")
     title = "Oracle math research · Verified result" if outcome else "Oracle math research · Experimental forecast"

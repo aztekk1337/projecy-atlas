@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest import TestCase
 
+from oracle_factors import REGISTRY_VERSION
 from oracle_multi_signal import VERSION, capture, evaluate
 
 
@@ -48,3 +49,11 @@ class MultiSignalTests(TestCase):
         self.assertEqual(report["status"], "evaluated_not_promoted")
         for scores in report["models"].values():
             self.assertEqual(scores["kalshi_book_midpoint"]["n"], 5)
+        for row in rows[1:]:
+            row["factors"] = {"version": REGISTRY_VERSION, "measured": {"RSI": {"value": 55.}}}
+        study = evaluate(rows, outcomes, start, min_train=5, min_test=4, study_factors=True)
+        self.assertEqual(study["training_contracts"], 6)
+        self.assertEqual(study["holdout_contracts"], 5)
+        self.assertIn("independent_reference_factors", study["models"])
+        self.assertIn("market_informed_factors", study["models"])
+        self.assertIn("independent_without_momentum", study["models"])

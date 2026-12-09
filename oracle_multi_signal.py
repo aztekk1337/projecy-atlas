@@ -9,6 +9,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from threadpoolctl import threadpool_limits
 
+from oracle_factors import REGISTRY_VERSION
 from oracle_jsonl import utc
 from oracle_quant_validation import compare
 
@@ -58,10 +59,52 @@ def vector(row):
     return values
 
 
-def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100):
+# Frozen research inputs. The independent variant does not consume Kalshi prices,
+# depth or trade flow. Missing measurements include an explicit availability bit.
+REFERENCE_FACTORS = ("5-second return", "30-second return", "3-minute return",
+                     "Short realized volatility", "Medium realized volatility", "Volatility regime",
+                     "Bollinger position", "RSI", "MACD")
+
+
+def factor_vector(row, excluded=()):
+    snapshot = row.get("factors") or {}
+    measured = snapshot.get("measured", {}) if snapshot.get("version") == REGISTRY_VERSION else {}
+    values = []
+    for name in REFERENCE_FACTORS:
+        if name not in excluded:
+            item = measured.get(name)
+            values.extend((item["value"] if item else 0., float(item is not None)))
+    return values
+
+
+def factor_challengers(training, holdout):
+    """Paired fixed research variants for as-of inputs and group ablation."""
+    def fit(include_market, extra_columns):
+        train_x = [inputs[:6] + (inputs[6:] if include_market else []) + columns
+                   for (inputs, _, _), columns in zip(training, extra_columns[0])]
+        test_x = [inputs[:6] + (inputs[6:] if include_market else []) + columns
+                  for (inputs, _, _, _), columns in zip(holdout, extra_columns[1])]
+        estimator = make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=500))
+        estimator.fit(train_x, [label for _, label, _ in training])
+        return estimator.predict_proba(test_x)[:, 1]
+
+    def columns(excluded=()):
+        return ([factor_vector(row, excluded) for _, _, row in training],
+                [factor_vector(row, excluded) for _, _, row, _ in holdout])
+
+    return {
+        "independent_reference_factors": fit(False, columns()),
+        "market_informed_factors": fit(True, columns()),
+        "independent_without_momentum": fit(False, columns(REFERENCE_FACTORS[:3])),
+    }
+
+
+def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100, study_factors=False):
     """Compare fixed challengers on one asset/checkpoint with a predeclared cutoff."""
     train, holdout, seen = [], [], set()
     for row in sorted(rows, key=lambda item: utc(item["as_of"])):
+        if study_factors and (row.get("factors") or {}).get("version") != REGISTRY_VERSION:
+            continue
         signals = row.get("multi_signal") or {}
         ticker = row["ticker"]
         result = outcomes.get(ticker)
@@ -78,13 +121,13 @@ def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100):
         seen.add(ticker)
         label = int(result["result"] == "yes")
         if settled < holdout_start:
-            train.append((inputs, label))
+            train.append((inputs, label, row))
         elif at >= holdout_start:
             holdout.append((inputs, label, row, settled))
     summary = {"training_contracts": len(train), "holdout_contracts": len(holdout)}
     if len(train) < min_train or len(holdout) < min_test or len({item[1] for item in train}) < 2:
         return {**summary, "status": "insufficient_sample"}
-    x, y = zip(*train)
+    x, y, _ = zip(*train)
     models = {
         "regularized_logistic": make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=500)),
         "gradient_boosting": HistGradientBoostingClassifier(max_iter=60, max_leaf_nodes=7,
@@ -94,6 +137,9 @@ def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100):
         probabilities = {name: model.fit(x, y).predict_proba([item[0] for item in holdout])[:, 1]
                          for name, model in models.items()}
     probabilities["equal_weight_ensemble"] = np.mean(list(probabilities.values()), axis=0)
+    if study_factors:
+        with threadpool_limits(limits=1):
+            probabilities.update(factor_challengers(train, holdout))
     scores, calibration = {}, {}
     for model, estimates in probabilities.items():
         pairs = [{"ticker": row["ticker"], "as_of": utc(row["as_of"]).timestamp(),
@@ -105,6 +151,8 @@ def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100):
             "conditional_gaussian": [item[2]["probability_yes"] for item in holdout],
             "historical_base_rate": [sum(y) / len(y)] * len(holdout),
             "random": [.5] * len(holdout),
+            "simple_momentum": [float(momentum > 0) if (momentum := item[2]["multi_signal"].get("reference_momentum"))
+                                else .5 for item in holdout],
             "student_t_monte_carlo": [item[2]["simulation"]["probability_yes"] for item in holdout],
             "index_relative_to_target": [float(float(item[2]["reference_price"]) >= float(item[2]["target"]))
                                          for item in holdout],

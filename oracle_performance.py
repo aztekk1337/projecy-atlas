@@ -153,6 +153,8 @@ def contract_frame(archive, asset, now):
 
 
 def contract_rows_frame(records, outcomes, asset, now, experimental=False):
+    from oracle_quant_adapter import settlement_call
+
     rows = []
     for forecast in records:
         if forecast["asset"] != asset:
@@ -163,7 +165,7 @@ def contract_rows_frame(records, outcomes, asset, now, experimental=False):
         status = ("Correct" if (probability >= .5) == yes else "Incorrect") if result else (
             "Unverifiable" if pd.Timestamp(forecast["close"]) + pd.Timedelta(days=1) <= now else "Pending"
         )
-        if result and experimental and .45 < probability < .55:
+        if result and experimental and settlement_call(probability) == "NEUTRAL":
             status = "Neutral"
         rows.append({**forecast, "issued_at": pd.Timestamp(forecast["as_of"]),
                      "status": status, "official_result": result["result"] if result else None,
@@ -199,7 +201,7 @@ def render_contract_performance(frame, asset, now, group="Validated ML", bounded
             verified["Correct"] = verified.status.eq("Correct").astype(float).where(verified.status.ne("Neutral"))
             st.subheader("Model and checkpoint performance")
             st.dataframe(verified.groupby(["model_version", "checkpoint"]).agg(
-                Verified=("Correct", "size"), Accuracy=("Correct", "mean"), Brier=("brier", "mean")
+                Verified=("Correct", "size"), Contracts=("ticker", "nunique"), Accuracy=("Correct", "mean"), Brier=("brier", "mean")
             ), column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
         if not verified.empty:
             target = verified.official_result.eq("yes").astype(int)

@@ -9,7 +9,7 @@ from oracle_contract_data import official_terms
 from oracle_contract_ui import metadata
 from oracle_feed import ASSETS
 from oracle_jsonl import utc_now
-from oracle_quant_adapter import live_forecast
+from oracle_quant_adapter import live_forecast, settlement_call
 
 
 @st.fragment(run_every="1s")
@@ -31,7 +31,7 @@ def scanner_panel():
         ticks = stream.reference_ticks(terms.index, now) if stream and terms else []
         model = live_forecast(terms, ticks, now, simulate=False)
         p = model.get("probability_yes")
-        rows.append({"Asset": asset, "Contract": terms.ticker if terms else "Unavailable",
+        rows.append({"Asset": asset, "Oracle call": settlement_call(p), "Contract": terms.ticker if terms else "Unavailable",
                      "Closes UTC": terms.closes.strftime("%H:%M:%S") if terms else "—",
                      "Target": str(terms.target) if terms else "—",
                      "Experimental YES": p, "Experimental NO": 1 - p if p is not None else None,

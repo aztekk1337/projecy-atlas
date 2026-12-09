@@ -10,7 +10,9 @@ from oracle_contract_data import INDICES, official_terms
 from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
-from oracle_quant_adapter import live_forecast
+from oracle_factor_ui import factor_panel
+from oracle_factors import factor_snapshot
+from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart
 
 
@@ -159,6 +161,8 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
     st.caption("Official CF Benchmarks inputs · Unvalidated mathematical research")
     now = utc_now()
     research = live_forecast(terms, ticks, now)
+    if terms:
+        research["factors"] = factor_snapshot(terms, ticks, quote, research, now)
     gaussian = research.get("probability_yes")
     a, b = st.columns(2)
     a.metric("Experimental YES", f"{gaussian:.1%}" if gaussian is not None else "Unavailable")
@@ -170,6 +174,8 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
             st.caption(f"CF Benchmarks {terms.index} · {reference_status}")
         if "warmup_ticks" in research:
             st.progress(min(1., research["warmup_ticks"] / 30), text="Reference feed warm-up")
+        if terms:
+            factor_panel(research["factors"], research)
         return
     simulation = research["simulation"]
     st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "
@@ -178,12 +184,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
     low, high = simulation["simulation_probability_interval"]
     st.caption(f"Student-t Monte Carlo YES {p:.1%} · NO {1-p:.1%} · "
                f"simulation sampling interval {low:.1%}–{high:.1%}")
-    # Classify the displayed probability so a rounded 55.0% agrees with its label.
-    def direction(value):
-        percent = round(100 * value, 1)
-        return "YES" if percent >= 55 else "NO" if percent <= 45 else "NEUTRAL"
-
-    outcome = direction(gaussian)
+    outcome = settlement_call(gaussian)
     displayed = round(100 * gaussian, 1)
     if outcome == "NEUTRAL":
         lean = "YES" if displayed > 50 else "NO" if displayed < 50 else None
@@ -194,7 +195,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
     else:
         st.write(f"Most likely settlement · **{outcome}**")
     st.caption(f"Data quality · Fresh official CF Benchmarks · Model agreement · "
-               f"{'Agree' if outcome == direction(p) else 'Disagree'} · "
+               f"{'Agree' if outcome == settlement_call(p) else 'Disagree'} · "
                f"EWMA volatility {research['sigma_dollars_per_sqrt_second']:.4g} USD/√s")
     bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
     observation = quote.get("event") or {}
@@ -207,6 +208,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
         difference = 100 * (gaussian - midpoint)
         st.caption(f"Kalshi YES midpoint {midpoint:.1%} · Oracle YES difference {difference:+.1f} percentage points. "
                    "Research comparison only.")
+    factor_panel(research["factors"], research)
     with st.expander("Uncertainty and feed timing"):
         event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
         st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "
