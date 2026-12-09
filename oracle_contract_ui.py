@@ -138,7 +138,7 @@ def render_validated_contract(asset, terms, ticks, quote, now):
 def temporary_research(webhook):
     from oracle_temporary_research import TemporaryResearch
 
-    return TemporaryResearch(webhook)
+    return TemporaryResearch(webhook, runtime_heartbeat=True)
 
 
 def configured_temporary_research():
@@ -162,6 +162,8 @@ def render_live_math(asset, terms, ticks, quote):
     if gaussian is None:
         st.caption("Outcome · INSUFFICIENT EVIDENCE")
         st.info(research["reason"])
+        if "warmup_ticks" in research:
+            st.progress(min(1., research["warmup_ticks"] / 30), text="Reference feed warm-up")
         return
     simulation = research["simulation"]
     st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "

@@ -19,6 +19,7 @@ class ReferenceSubscriptions:
         with self.lock:
             self.pending, self.sids, self.seq, self.available, self.errors = {}, {}, {}, {}, {}
             self.requested = {}
+            self.superseded = deque(maxlen=64)
             self.ticks = defaultdict(lambda: deque(maxlen=360))
 
     def start(self, send, now):
@@ -46,6 +47,10 @@ class ReferenceSubscriptions:
             channel = self.sids.get(sid)
             command_id = message.get("id")
             pending = self.pending.get(command_id) if isinstance(command_id, int) else None
+            if type(command_id) is int and command_id in self.superseded:
+                if kind == "subscribed" and sid is not None and sid not in self.sids:
+                    send("unsubscribe", {"sids": [sid]})
+                return True
             if kind == "error" and (pending or channel):
                 if pending:
                     channel, _ = self.pending.pop(command_id)
@@ -116,7 +121,8 @@ class ReferenceSubscriptions:
     def view(self, index, now):
         with self.lock:
             values = self.ticks.get((CHANNEL, index))
-            if values and 0 <= now.timestamp() - values[-1]["source_ms"] / 1000 <= 3:
+            from atlas_feed_watchdog import ReferenceWatchdog
+            if values and ReferenceWatchdog.fresh(values[-1], now.timestamp()):
                 return list(values)
             return []
 

@@ -4,7 +4,6 @@ from datetime import timedelta
 import json
 import os
 from pathlib import Path
-from threading import Thread
 import time
 import psycopg
 from urllib.request import Request, urlopen
@@ -332,6 +331,9 @@ class Publisher:
         while True:
             try:
                 now = utc_now()
+                from atlas_feed_watchdog import queue_runtime_health
+                queue_runtime_health(self, now)
+                self.outbox.flush(limit=1)
                 self.publish_contracts()
                 self.publish_research()
                 self.publish_kalshi_report(now)
@@ -349,4 +351,6 @@ class Publisher:
             time.sleep(5)
 
     def start(self):
-        Thread(target=self.run, name="atlas-discord", daemon=True).start()
+        from atlas_worker import supervise_worker
+
+        return supervise_worker("atlas-discord", self.run)
