@@ -229,8 +229,9 @@ def render_contract_performance(frame, asset, now, group="Validated ML", bounded
         fields = filtered[["id", "ticker", "as_of", "model_version"]].astype(str)
         filtered = filtered.loc[fields.apply(lambda column: column.str.contains(query, case=False, regex=False)).any(axis=1)]
     st.dataframe(filtered.tail(500).iloc[::-1], hide_index=True)
+    group_slug = group.lower().replace(" ", "-")
     st.download_button("Export matching predictions CSV", filtered.to_csv(index=False),
-                       f"oracle-{asset}-{group.lower().replace(chr(32), chr(45))}.csv", "text/csv")
+                       f"oracle-{asset}-{group_slug}.csv", "text/csv")
 
     verified_export = filtered.loc[filtered.official_result.notna()].rename(columns={
         "checkpoint": "checkpoint_minutes", "close": "close_at", "official_result": "result"})
