@@ -32,17 +32,18 @@ apply_mobile_styles()
 oracle_panel(production=True)
 
 
-@st.cache_data
+@st.cache_data(ttl=15)
 def deployed_revision():
+    checkout = Path(__file__).resolve().parent
     revision = os.environ.get("ATLAS_BUILD_SHA", "")
-    if not revision:
+    if (checkout / ".git").exists():
         try:
             revision = subprocess.check_output(
-                ["git", "rev-parse", "HEAD"], cwd=Path(__file__).resolve().parent,
+                ["git", "rev-parse", "HEAD"], cwd=checkout,
                 stderr=subprocess.DEVNULL, text=True, timeout=2,
             ).strip()
         except (OSError, subprocess.SubprocessError):
-            return None
+            pass
     return revision if re.fullmatch(r"[0-9a-f]{40}", revision) else None
 
 

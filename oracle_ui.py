@@ -112,6 +112,17 @@ def oracle_panel(production=False):
             prediction_panel(asset)
 
 def production_panel():
+    from live_ui import server_opt_in
+    from market_dashboard import setting
+    from oracle_contract_service import archive_path
+
+    # Start an authorized temporary publisher even when CF is still warming up.
+    if (server_opt_in("ATLAS_QUANT_DISCORD_AUTHORIZED") and setting("ATLAS_DISCORD_WEBHOOK_URL")
+            and not archive_path(setting) and not server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR")):
+        from oracle_contract_ui import configured_temporary_research
+
+        configured_temporary_research()
+
     st.selectbox("Market", ASSETS, key="oracle_asset")
     asset = st.session_state.oracle_asset
     page = st.selectbox("Oracle view", [

@@ -53,10 +53,9 @@ def start_collector(config, _log, _feed):
     except (ValueError, TypeError):
         market = None
     start_services(_log, _feed, setting, market=market)
-    worker = Thread(target=run_forever, args=(_log, _feed), daemon=True,
-                    name="oracle-collector")
-    worker.start()
-    return worker
+    from atlas_worker import supervise_worker
+
+    return supervise_worker("oracle-collector", lambda: run_forever(_log, _feed))
 
 
 def configured_storage():

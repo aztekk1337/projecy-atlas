@@ -116,6 +116,9 @@ def start_services(log, feed, get=os.environ.get, market=None):
             print("Kalshi signing credentials could not be loaded.", flush=True)
     try:
         start_contract_worker(kalshi, root, get, feed)
+        if kalshi and root and str(get('ATLAS_RELIABILITY_SOAK', '')).strip().lower() == 'true':
+            from atlas_reliability_soak import start_soak
+            start_soak(kalshi, root)
     except (OSError, ValueError, TypeError):
         print("Kalshi contract worker unavailable. Check CF entitlement, signing key and storage.", flush=True)
     if webhook:

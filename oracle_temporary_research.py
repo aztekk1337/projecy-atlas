@@ -1,7 +1,7 @@
 """Bounded in-process recording and delivery for dashboards without a volume."""
 
 from collections import OrderedDict
-from threading import RLock, Thread
+from threading import RLock
 import time
 from urllib.error import HTTPError
 
@@ -35,7 +35,7 @@ class MemoryJournal:
 
 
 class TemporaryResearch:
-    def __init__(self, url=None, fetch=settlement, sender=post, start=True):
+    def __init__(self, url=None, fetch=settlement, sender=post, start=True, runtime_heartbeat=False):
         from pathlib import Path
 
         self.entries = OrderedDict()
@@ -43,9 +43,12 @@ class TemporaryResearch:
         self.retry_at = {}
         self.lock = RLock()
         self.fetch = fetch
+        self.runtime_heartbeat = runtime_heartbeat
         self.outbox = Outbox(Path("."), url, sender=sender, journal=MemoryJournal) if url else None
         if start:
-            Thread(target=self.run, name="atlas-temporary-research", daemon=True).start()
+            from atlas_worker import supervise_worker
+
+            supervise_worker("atlas-temporary-research", self.run)
 
     def record(self, row):
         with self.lock:
@@ -69,8 +72,18 @@ class TemporaryResearch:
             rows = [row for row in self.entries.values() if row["asset"] == asset]
             return len(rows), sum(row["ticker"] in self.outcomes for row in rows)
 
+    def notify(self, event_id, title, body, color, now):
+        from atlas_discord import embed
+
+        self.outbox.queue(event_id, embed(title, body, event_id, color, now))
+
     def cycle(self, now):
         from atlas_discord import research_event
+        from atlas_feed_watchdog import queue_runtime_health
+
+        if self.outbox and self.runtime_heartbeat:
+            queue_runtime_health(self, now)
+            self.outbox.flush(limit=2)
 
         with self.lock:
             rows = list(self.entries.values())
