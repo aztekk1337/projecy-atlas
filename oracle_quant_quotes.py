@@ -67,12 +67,13 @@ def evaluate(rows,horizon=30,min_train=100,min_test=50,alpha=10.,holdout_start=N
         "no_change_rmse_cents":float(100*np.sqrt(np.mean(change**2))),
         "model":{"mean":mu.tolist(),"scale":scale.tolist(),"weights":w.tolist(),"intercept":float(intercept)}}
     if holdout_start is not None:
-        # Fixed configuration, comparison only. Neither holdout selects a model.
-        from sklearn.ensemble import HistGradientBoostingRegressor
-        challenger = HistGradientBoostingRegressor(max_iter=100, max_leaf_nodes=7,
-                                                  l2_regularization=10, early_stopping=False)
-        challenger.fit(x, y)
-        nonlinear = np.clip(a[:, 0] + challenger.predict(a), 0, 1)
+        from threadpoolctl import threadpool_limits
+        from oracle_quant_walkforward import fit_midpoint, nested_midpoint, predict_midpoint
+
+        with threadpool_limits(limits=1):
+            challenger = fit_midpoint("Boosting", 7, train)
+            nonlinear = predict_midpoint(challenger, test)
         result["gradient_boosting_mae_cents"] = float(100 * np.mean(abs(nonlinear - actual)))
         result["gradient_boosting_rmse_cents"] = float(100 * np.sqrt(np.mean((nonlinear - actual)**2)))
+        result["nested_challenger"] = nested_midpoint(train, test)
     return result

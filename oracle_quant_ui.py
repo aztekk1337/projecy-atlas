@@ -18,6 +18,10 @@ def quant_archive(root):
 def quant_panel(asset):
     st.header("Quant V3 Model Laboratory")
     st.caption("Research only · Existing Oracle remains the production model")
+    with st.expander("Model registry"):
+        st.write("Production champion · Oracle V2 validated checkpoints")
+        st.write(f"{VERSION} · Conditional Gaussian settlement · Research only")
+        st.write("midpoint-ridge-v1, midpoint-boosting-v1 · Quote challengers · Offline evaluation")
     view = st.radio("Research view", ["Settlement intelligence", "Quote forecasting", "Market replay"],
                     horizontal=True)
     root = archive_path(setting)

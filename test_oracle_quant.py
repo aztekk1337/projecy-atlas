@@ -90,6 +90,10 @@ class QuantTests(unittest.TestCase):
         report=evaluate(rows)
         self.assertLess(report["candidate_mae_cents"],report["no_change_mae_cents"])
         self.assertEqual(evaluate(rows[:10])["status"],"insufficient_sample")
+        fixed = evaluate(rows, holdout_start=150*900)
+        self.assertEqual(fixed["nested_challenger"]["inner_folds"], 3)
+        self.assertEqual(fixed["test_contracts"], 50)
+        self.assertLess(fixed["nested_challenger"]["mae_cents"], fixed["no_change_mae_cents"])
     def test_quote_expiry_rejected(self):
         from oracle_quant_quotes import evaluate
         r=dict(ticker="x",asset="BTC",as_of=10,received=10.1,close=40,

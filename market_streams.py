@@ -261,10 +261,11 @@ class CoinbaseStream(MarketSocket):
 
 
 class KalshiStream(MarketSocket):
-    def __init__(self, key_id, pem, dial=connect, discover=None):
+    def __init__(self, key_id, pem, dial=connect, discover=None, research=False):
         key = serialization.load_pem_private_key(pem.encode(), password=None)
         kalshi_headers(key_id, key)  # Validate algorithm before starting a thread.
         super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), dial=dial)
+        self.research = research
         self.discover = discover or (lambda asset: kalshi_markets(asset, self.throttled))
         self.discovery_retry_at = 0
         self.contracts, self.discovery_error = {}, {}
@@ -402,7 +403,7 @@ class KalshiStream(MarketSocket):
                 self.trades[ticker] = observation
                 count = decimal(payload.get("count_fp"))
                 trade_id, side = payload.get("trade_id"), payload.get("taker_side")
-                if (isinstance(trade_id, str) and count is not None and count > 0
+                if (self.research and isinstance(trade_id, str) and count is not None and count > 0
                         and side in ("yes", "no") and observation["source"] is not None):
                     flow = self.trade_flow.setdefault(ticker, deque(maxlen=256))
                     if not any(item[0] == trade_id for item in flow):
@@ -429,7 +430,7 @@ class KalshiStream(MarketSocket):
                     side = payload.get("side")
                     if price is None or not 0 <= price <= 1 or delta is None or side not in ("yes", "no"):
                         raise RecoverStream("Invalid Kalshi book update")
-                    previous_top = self.research_top(yes, no)
+                    previous_top = self.research_top(yes, no) if self.research else None
                     book = yes if side == "yes" else no
                     total = book.get(price, 0) + delta
                     if total < 0:
@@ -440,7 +441,7 @@ class KalshiStream(MarketSocket):
                         book.pop(price, None)
                     observation = event(None, payload, received)
                     self.books[ticker] = (yes, no, observation)
-                    latest_top = self.research_top(yes, no)
+                    latest_top = self.research_top(yes, no) if previous_top else None
                     if previous_top and latest_top and observation["source"] is not None:
                         from oracle_quant_math import order_flow
                         flow = self.book_flow.setdefault(ticker, deque(maxlen=256))
@@ -508,7 +509,7 @@ class KalshiStream(MarketSocket):
             raw_volume = decimal(quote["value"].get("volume_fp")) if quote else None
             volume = ({"volume": float(raw_volume), "source": quote["source"]}
                       if raw_volume is not None and raw_volume >= 0 and self.connected else None)
-            research = self.research_book(yes, no, book, now) if status == "Live" else None
+            research = self.research_book(yes, no, book, now) if self.research and status == "Live" else None
             if research:
                 flows = [value for source, received, value in self.book_flow.get(ticker, ())
                          if now - 5 <= source <= received <= now]

@@ -46,8 +46,17 @@ Before collecting validation data, record the cutoff and research protocol priva
 python -m oracle_quant_evaluation "$ATLAS_ORACLE_DATA_DIR" BTC --holdout-start 2027-01-01T00:00:00Z
 ```
 
-The settlement evaluator compares paired checkpoints against the existing Oracle, Kalshi midpoint, and an earlier finalized historical base rate. It reports Brier score, log loss, accuracy, calibration, observed conditional interval coverage, abstentions and an approximate paired block-bootstrap Brier interval. The midpoint evaluator uses fixed ridge and boosting settings. Reports with insufficient samples are expected before collection. The CLI does not promote models. No authorized holdout dataset or verified predictive advantage ships with this release.
+The settlement evaluator compares paired checkpoints against the existing Oracle, Kalshi midpoint, and an earlier finalized historical base rate. It reports Brier score, log loss, accuracy, calibration, observed conditional interval coverage, abstentions and an approximate paired block-bootstrap Brier interval. The midpoint evaluator reports fixed ridge and boosting baselines and a challenger selected on three purged inner windows. Its interval comes from inner residuals and is checked against the independent later window. Reports with insufficient samples are expected before collection. The CLI does not promote models. No authorized holdout dataset or verified predictive advantage ships with this release.
 
 The adapter intentionally rejects nonaligned index times, missing official partial-window tick counts, stale data, and unavailable source arrivals. Official contract settlement is resolved by Atlas's existing finalized-market path. Use [Kalshi's CF feed specification](https://docs.kalshi.com/websockets/cfbenchmarks-value) and [order book specification](https://docs.kalshi.com/websockets/orderbook-updates) before interpreting coverage. The order-flow measure follows [Cont, Kukanov & Stoikov](https://arxiv.org/abs/1011.6402). The queue-weighted price is a feature and should not be treated as the fitted [Stoikov microprice](https://doi.org/10.1080/14697688.2018.1489139). See [Corsi's HAR-RV paper](https://doi.org/10.1093/jjfinec/nbp001) and [Gneiting & Raftery on proper scoring rules](https://doi.org/10.1198/016214506000001437).
 
-Work still needed before any promotion includes independently captured CF and book history, nested model selection with a sealed later holdout, fitted GARCH/HAR calibration, data on cross-exchange features and lead/lag, interval coverage by regime, and production latency measurements. No estimate is an executable order price.
+Work still needed before any promotion includes independently captured CF and book history, a sealed licensed-data holdout, fitted GARCH/HAR calibration, data on cross-exchange features and lead/lag, interval coverage by regime, and production latency measurements. No estimate is an executable order price.
+
+## Local compute measurement
+
+A synthetic 300-second calculation on the development host measured 0.0076 ms median,
+0.0088 ms P95 and 0.3429 ms max for Gaussian (4,000 calls). The 4,096-path Gaussian
+simulation measured 25.01 ms median, 79.01 ms P95 and 120.63 ms max (30 calls).
+The benchmark process peaked at 40,656 KiB RSS. These are isolated compute
+measurements. End-to-end ingestion, disk-write, and dashboard latency remain
+unmeasured in production.
