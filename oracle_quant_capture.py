@@ -6,6 +6,7 @@ from oracle_contract_model import CHECKPOINTS
 from oracle_factors import factor_snapshot
 from oracle_jsonl import Journal
 from oracle_multi_signal import capture
+from oracle_prime import attach_prime
 from oracle_quant_adapter import LIVE_VERSION, live_forecast
 
 RESEARCH_CHECKPOINTS = (*CHECKPOINTS[:3], 3, 1, .5)
@@ -52,6 +53,7 @@ class QuantArchive:
             return
         estimate = live_forecast(terms, ticks, now)
         estimate["factors"] = factor_snapshot(terms, ticks, quote, estimate, now)
+        attach_prime(terms, ticks, quote, estimate, now)
         self.record_estimate(terms, quote, now, estimate, champion)
 
     def record_estimate(self, terms, quote, now, estimate, champion=None):
