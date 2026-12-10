@@ -1,8 +1,8 @@
-name: Atlas zero-cost Oracle research
+name: Atlas zero-cost Kalshi research
 on:
   workflow_dispatch:
   schedule:
-    - cron: '7,27,47 * * * *'
+    - cron: '7,22,37,52 * * * *'
 permissions:
   contents: write
 concurrency:
@@ -10,68 +10,51 @@ concurrency:
   cancel-in-progress: false
 jobs:
   collect:
-    if: github.ref == 'refs/heads/main' && vars.ATLAS_COINBASE_AUTHORIZED == 'true'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ATLAS_KALSHI_AUTHORIZED == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
           cache: pip
       - run: python -m pip install -r requirements.txt
-      - name: Restore research ledger
+      - name: Restore dedicated Kalshi ledger
         run: |
-          if git ls-remote --exit-code --heads origin atlas-oracle-state; then
-            git fetch origin atlas-oracle-state
+          if git ls-remote --exit-code --heads origin atlas-kalshi-state; then
+            git fetch origin atlas-kalshi-state
             git worktree add --detach "$RUNNER_TEMP/atlas-ledger" FETCH_HEAD
           else
+            status=$?
+            if [ "$status" -ne 2 ]; then exit "$status"; fi
             git worktree add --detach "$RUNNER_TEMP/atlas-ledger" HEAD
-            git -C "$RUNNER_TEMP/atlas-ledger" switch --orphan atlas-oracle-state
+            git -C "$RUNNER_TEMP/atlas-ledger" switch --orphan atlas-kalshi-state
           fi
-      - name: Collect one research cycle
+      - name: Run one read-only Kalshi cycle
         env:
-          ATLAS_ORACLE_DATA_DIR: ${{ runner.temp }}/atlas-ledger
+          ATLAS_CFBENCHMARKS_AUTHORIZED: ${{ vars.ATLAS_CFBENCHMARKS_AUTHORIZED }}
+          ATLAS_KALSHI_KEY_ID: ${{ secrets.ATLAS_KALSHI_KEY_ID }}
+          ATLAS_KALSHI_PRIVATE_KEY: ${{ secrets.ATLAS_KALSHI_PRIVATE_KEY }}
+          PUBLISH_AUTHORIZED: ${{ vars.ATLAS_KALSHI_PUBLICATION_AUTHORIZED }}
         run: |
-          python - <<'PY'
-          import os
-          from oracle_collector import collect, resolve_due, utc_now
-          from oracle_feed import ASSETS, CandleFeed, MINUTE
-          from oracle_backtest import analyze
-          from oracle_jsonl import JsonlForecastLog
-          log = JsonlForecastLog(os.environ["ATLAS_ORACLE_DATA_DIR"])
-          feed = CandleFeed()
-          healthy = 0
-          started = utc_now()
-          for asset in ASSETS:
-              try:
-                  snapshot = feed.snapshot(asset)
-                  now = utc_now()
-                  if snapshot.error or not snapshot.fresh(now):
-                      log.failure(asset, now.floor("min"), "Feed", snapshot.error or "Stale snapshot")
-                      continue
-                  healthy += 1
-                  resolve_due(log, asset, snapshot.candles, now)
-                  analysis = analyze(snapshot.candles, snapshot.candles.index[-1] + MINUTE)
-                  result, reason = collect(log, asset, snapshot, analysis)
-                  print(asset, "recorded" if result else "abstained")
-              except Exception as exc:
-                  log.failure(asset, utc_now().floor("min"), "Collection", type(exc).__name__)
-                  print(asset, type(exc).__name__)
-          log.heartbeat("github-actions", started, healthy)
-          if not healthy:
-              raise SystemExit("No fresh feeds")
-          PY
-      - name: Save research journal
-        if: always()
+          args=()
+          if [ "$PUBLISH_AUTHORIZED" = true ]; then args+=(--publish-authorized); fi
+          python -m atlas_scheduled "$RUNNER_TEMP/atlas-ledger" "${args[@]}"
+      - name: Save allowlisted research state
         working-directory: ${{ runner.temp }}/atlas-ledger
+        env:
+          PUBLISH_AUTHORIZED: ${{ vars.ATLAS_KALSHI_PUBLICATION_AUTHORIZED }}
         run: |
           git config user.name "Atlas Oracle bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for file in predictions.jsonl results.jsonl failures.jsonl workers.jsonl; do
-            if [ -f "$file" ]; then git add -- "$file"; fi
-          done
+          git add -- summary.json
+          if [ "$PUBLISH_AUTHORIZED" = true ]; then
+            for file in predictions.jsonl settlements.jsonl simulated-trades.jsonl failures.jsonl; do
+              if [ -f "$file" ]; then git add -- "$file"; fi
+            done
+          fi
           if ! git diff --cached --quiet; then
-            git commit -m "Record scheduled Oracle research"
-            git push origin HEAD:atlas-oracle-state
+            git commit -m "Record scheduled Kalshi research"
+            git push origin HEAD:refs/heads/atlas-kalshi-state
           fi
