@@ -11,6 +11,8 @@ from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
+from oracle_prime import attach_prime
+from oracle_prime_ui import prime_panel
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart
@@ -163,6 +165,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
     research = live_forecast(terms, ticks, now)
     if terms:
         research["factors"] = factor_snapshot(terms, ticks, quote, research, now)
+        attach_prime(terms, ticks, quote, research, now)
     gaussian = research.get("probability_yes")
     a, b = st.columns(2)
     a.metric("Experimental YES", f"{gaussian:.1%}" if gaussian is not None else "Unavailable")
@@ -176,6 +179,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
             st.progress(min(1., research["warmup_ticks"] / 30), text="Reference feed warm-up")
         if terms:
             factor_panel(research["factors"], research)
+            prime_panel(terms, research)
         return
     simulation = research["simulation"]
     st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "
@@ -209,6 +213,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
         st.caption(f"Kalshi YES midpoint {midpoint:.1%} · Oracle YES difference {difference:+.1f} percentage points. "
                    "Research comparison only.")
     factor_panel(research["factors"], research)
+    prime_panel(terms, research)
     with st.expander("Uncertainty and feed timing"):
         event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
         st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "
