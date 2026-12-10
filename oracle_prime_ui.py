@@ -47,6 +47,7 @@ def prime_panel(terms, estimate):
         for frame, reading in structure.items():
             st.write(f"{frame}s index bars · {reading['event']} · Support {reading['support']:,.4f} · "
                      f"Resistance {reading['resistance']:,.4f} · Slope {reading['trend_per_bar']:+.4f} per bar")
+            st.caption(" · ".join(filter(None, (reading["candle_shape"], reading["rsi_divergence"]))))
         if not structure:
             st.caption("Waiting for a continuous block of completed index bars.")
         if snapshot["robust_return_score"] is not None:

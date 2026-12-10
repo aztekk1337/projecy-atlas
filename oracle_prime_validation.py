@@ -51,11 +51,24 @@ def evaluate(rows, outcomes, holdout_start, min_fit=80, min_calibration=40, min_
     calibrator = LogisticRegression(C=1.).fit(calibration_x.reshape(-1, 1), [item[5] for item in middle])
     raw = np.asarray([item[4] for item in test]) @ weights
     calibrated = calibrator.predict_proba(raw.reshape(-1, 1))[:, 1]
-    results = {}
+    results, benchmarks = {}, {}
+    training_base = sum(item[5] for item in fit) / len(fit)
+    scalars = {
+        "historical_base_rate": [training_base] * len(test),
+        "market_midpoint": [item[0].get("market_midpoint") for item in test],
+        "prior_oracle": [item[0].get("champion_probability") for item in test],
+        "index_vs_target": [float(float(row["reference_price"]) >= float(row["target"]))
+                            if "reference_price" in row and "target" in row else None for row, *_ in test],
+    }
     for label, predictions in (("weighted", raw), ("calibrated", calibrated)):
         pairs = [{"ticker": row["ticker"], "as_of": issued.timestamp(), "close": close.timestamp(),
                   "settled_at": resolved.timestamp(), "outcome": y, "candidate": float(p), "baseline": x[0]}
                  for (row, issued, close, resolved, x, y), p in zip(test, predictions)]
         results[label] = compare(pairs, min_contracts=min_holdout)
+        benchmarks[label] = {
+            name: compare(({**pair, "baseline": value} for pair, value in zip(pairs, values)
+                           if value is not None), min_contracts=min_holdout)
+            for name, values in scalars.items()
+        }
     return {"status": "research_only", **counts, "weights": dict(zip(MEMBERS, map(float, weights))),
-            "versus_gaussian": results}
+            "versus_gaussian": results, "other_benchmarks": benchmarks}

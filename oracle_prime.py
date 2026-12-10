@@ -63,10 +63,44 @@ def chart_structure(bars, interval, at):
         event = "Upside breakout rejected"
     elif current.low < support:
         event = "Downside breakout rejected"
+    upper = current.high - max(current.open, current.close)
+    lower = min(current.open, current.close) - current.low
+    candle = "Flat" if not span else "Small body" if body <= .1 * span else (
+        "Long lower wick" if lower >= 2 * body and lower > upper else
+        "Long upper wick" if upper >= 2 * body and upper > lower else
+        "Up candle" if current.close > current.open else "Down candle")
+    history = [current]
+    for bar in reversed(bars[:-1]):
+        if history[-1].start - bar.start != interval:
+            break
+        history.append(bar)
     return {"support": support, "resistance": resistance, "event": event,
+            "candle_shape": candle, "rsi_divergence": rsi_divergence(list(reversed(history))),
             "body_fraction": body / span if span else None,
             "trend_per_bar": sum((i - 2) * bar.close for i, bar in enumerate(window)) / 10,
             "age_seconds": at - current.start - interval}
+
+
+def rsi_divergence(bars):
+    """Compare RSI at two confirmed local price pivots using only completed bars."""
+    if len(bars) < 17:
+        return None
+
+    def rsi(i):
+        delta = [bars[j].close - bars[j - 1].close for j in range(i - 13, i + 1)]
+        magnitude = sum(map(abs, delta))
+        return 100 * sum(max(0, change) for change in delta) / magnitude if magnitude else None
+
+    for side, label in ((1, "Bearish RSI divergence"), (-1, "Bullish RSI divergence")):
+        pivots = [i for i in range(14, len(bars) - 1)
+                  if side * bars[i].close > side * max(
+                      (bars[i - 1].close, bars[i + 1].close), key=lambda price: side * price)]
+        if len(pivots) >= 2:
+            a, b = pivots[-2:]
+            ra, rb = rsi(a), rsi(b)
+            if ra is not None and rb is not None and side * (bars[b].close - bars[a].close) > 0 and side * (rb - ra) < 0:
+                return label
+    return None
 
 
 def quote_divergence(terms, quote, probability, at):
