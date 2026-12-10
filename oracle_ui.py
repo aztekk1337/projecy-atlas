@@ -129,6 +129,10 @@ def production_panel():
         "Live Probability Engine", "Market Scanner", "Prediction History",
         "Model Performance", "System Health", "Settings",
     ], key="oracle_performance_view")
+    if page in ("Prediction History", "Model Performance", "System Health"):
+        from atlas_scheduled_ui import scheduled_panel
+
+        scheduled_panel(asset)
     if page == "Live Probability Engine":
         from oracle_contract_ui import contract_panel
 
