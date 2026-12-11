@@ -10,6 +10,7 @@ from oracle_contract_data import INDICES, official_terms
 from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
+from oracle_apex_ui import apex_panel
 from oracle_factor_ui import factor_panel
 from oracle_leviathan_ui import leviathan_panel
 from oracle_leviathan_overlay import update_markers
@@ -218,6 +219,7 @@ def render_live_math(terms, ticks, quote, reference_status=None):
 def render_live_details(asset, terms, quote, research, now, reversal):
     if terms is None:
         return
+    apex_panel(terms, research, quote, now, reversal)
     gaussian = research.get("probability_yes")
     if gaussian is None:
         factor_panel(research["factors"], research)
