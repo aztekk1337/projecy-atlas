@@ -13,6 +13,7 @@ from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
+from oracle_cortex_ui import cortex_panel
 from oracle_reversal_ui import reversal_panel, reversal_summary, update_reversal
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
@@ -206,6 +207,7 @@ def render_live_details(asset, terms, quote, research, now, reversal):
         factor_panel(research["factors"], research)
         prime_panel(terms, research)
         reversal_panel(reversal)
+        cortex_panel(terms, research, reversal, now)
         return
     simulation = research["simulation"]
     event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
@@ -240,6 +242,7 @@ def render_live_details(asset, terms, quote, research, now, reversal):
     factor_panel(research["factors"], research)
     prime_panel(terms, research)
     reversal_panel(reversal)
+    cortex_panel(terms, research, reversal, now)
     if server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
         state = st.session_state.setdefault("oracle_probability_history", {})
         series = state.get("points", []) if state.get("ticker") == terms.ticker else []
