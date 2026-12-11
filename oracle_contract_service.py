@@ -115,6 +115,7 @@ class ContractWorker:
         self.previous_estimates = {}
         self.previous_books = {}
         self.models = {}
+        self.reversal = None
         self.last_sample = {}
         self.retrain_at = 0.
         self.resolve_at = 0.
@@ -141,7 +142,7 @@ class ContractWorker:
                 continue
             seconds = (terms.closes - now).total_seconds()
             bucket = terms.ticker, int(seconds // 10)
-            if self.last_sample.get(asset) == bucket and not self.quant and not self.proxy_feed:
+            if self.last_sample.get(asset) == bucket and not self.quant and not self.proxy_feed and not self.reversal:
                 continue
             ticks = (self.benchmark.view(terms.index, now) if self.benchmark is not None
                      else self.market.reference_ticks(terms.index, now))
@@ -155,6 +156,11 @@ class ContractWorker:
                             save_proxy(self.archive, terms, now, checkpoint(seconds), estimate)
                 except (ValueError, OSError, TypeError) as error:
                     print(f"Oracle Coinbase experiment {asset}: {type(error).__name__}", flush=True)
+            if self.reversal:
+                try:
+                    self.reversal.record(terms, ticks, quote, now)
+                except (OSError, KeyError, TypeError, ValueError, ArithmeticError) as error:
+                    print(f"Oracle Reversal Radar {asset}: {type(error).__name__}", flush=True)
             volume = quote.get("volume_observation")
             vector = features(terms, ticks, volume, now)
             model = self.models.get(asset)
@@ -215,6 +221,10 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
     capture_books = str(get("ATLAS_QUANT_BOOK_RECORDING_AUTHORIZED", "")).strip().lower() == "true"
     proxy = feed if str(get("ATLAS_COINBASE_CONTRACT_RESEARCH", "")).strip().lower() == "true" else None
     worker = ContractWorker(ContractArchive(root), market, None, quant, capture_books, proxy)
+    if str(get("ATLAS_REVERSAL_RECORD_AUTHORIZED", "")).strip().lower() == "true":
+        from oracle_reversal import ReversalRecorder
+
+        worker.reversal = ReversalRecorder(root)
     from atlas_worker import supervise_worker
 
     supervise_worker("oracle-contract-worker", worker.run)

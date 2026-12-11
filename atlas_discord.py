@@ -126,12 +126,13 @@ def kalshi_service(get=os.environ.get):
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True, reversal=None):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
         self.contracts = contracts
         self.research = research
+        self.reversal = reversal
         self.legacy = legacy
         self.started = time.monotonic()
         self.next_health = 0.
@@ -194,6 +195,27 @@ class Publisher:
             self.outbox.queue(*research_event(row))
             if outcome := outcomes.get(row["ticker"]):
                 self.outbox.queue(*research_event(row, outcome))
+
+    def publish_reversals(self, now):
+        if self.reversal is None:
+            return
+        with self.reversal.open():
+            recent = [self.reversal.entries[key] for key in self.reversal.recent_keys(now - timedelta(minutes=5))]
+        for row in recent:
+            if utc(row["as_of"]) > now or row["previous_probability"] is None:
+                continue
+            key = f"reversal-cooldown:{row['asset']}:{row['event']}"
+            last = self.previous(key)
+            if last and utc(row["as_of"]) < utc(last["at"]) + timedelta(seconds=60):
+                continue
+            before, after = row["previous_probability"], row["probability_yes"]
+            signals = " · ".join(f"{name} {value:+.3g}" for name, value in row["measured"].items())
+            self.notify("radar:" + row["id"], "Atlas · Reversal Radar",
+                        f"{row['ticker']} · {row['state']}\nYES {before:.1%} → {after:.1%}\n"
+                        f"{signals or 'No additional market factors'}\n"
+                        f"Observed {row['as_of']} · {row['model_version']} · {row['id']}",
+                        GOLD, row["as_of"])
+            self.state.put(key, {"at": row["as_of"]}, replace=True)
 
     def publish_experiments(self):
         if self.contracts is None:
@@ -346,6 +368,7 @@ class Publisher:
                 self.outbox.flush(limit=1)
                 self.publish_contracts()
                 self.publish_research()
+                self.publish_reversals(now)
                 self.publish_kalshi_report(now)
                 self.market_alerts(now)
                 self.collector_alerts(now)
