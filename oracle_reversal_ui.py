@@ -11,8 +11,8 @@ def reversal_panel(terms, estimate, now):
     if radar is None:
         radar = st.session_state["oracle_reversal_radar"] = Radar()
     reading = radar.update(terms.ticker, estimate, now.timestamp())
-    st.caption(f"Reversal Radar · {reading['state']}")
     with st.expander("Oracle Reversal Radar"):
+        st.write(reading["state"])
         p = reading.get("probability_yes")
         if p is None:
             st.info("Waiting for a fresh official-index forecast.")

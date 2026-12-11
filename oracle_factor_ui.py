@@ -8,10 +8,6 @@ from oracle_factors import GROUPS
 
 def factor_panel(snapshot, estimate):
     measured = snapshot["measured"]
-    st.caption(f"{len(measured)} of {sum(map(len, GROUPS.values()))} candidate factors measured")
-    if "probability_yes" in estimate:
-        p = estimate["probability_yes"]
-        st.progress(p, text=f"YES {p:.1%}  ·  NO {1 - p:.1%}")
     with st.expander("Why Oracle predicts this"):
         if "probability_yes" in estimate:
             st.write(f"The Gaussian model estimates a settlement average of "
@@ -26,6 +22,7 @@ def factor_panel(snapshot, estimate):
         st.caption("Candidate values below are measurements. Their directional contributions and historical "
                    "usefulness require a fitted model and an independent evaluation.")
     with st.expander("Live factor breakdown"):
+        st.caption(f"{len(measured)} of {sum(map(len, GROUPS.values()))} candidate factors measured")
         rows = []
         for group, names in GROUPS.items():
             for name in names:

@@ -13,6 +13,7 @@ def prime_panel(terms, estimate):
     structure = snapshot["structure"]
     p = estimate.get("probability_yes")
     state = st.session_state.get("oracle_prime_pulse", {})
+    motion_label = None
     if p is not None:
         points = state.get("points", []) if state.get("ticker") == terms.ticker else []
         stamp = estimate["source_ms"] / 1000
@@ -25,7 +26,7 @@ def prime_panel(terms, estimate):
             label = f"Probability movement {100 * velocity:+.2f} percentage points per second"
             if acceleration is not None:
                 label += f" · acceleration {100 * acceleration:+.2f} points/s²"
-            st.caption(label)
+            motion_label = label
     status = (
         "Official reference model available" if p is not None else "Waiting for eligible reference inputs",
         "Completed index bars available" if structure else "Waiting for contiguous completed index bars",
@@ -39,6 +40,8 @@ def prime_panel(terms, estimate):
         "Offline chronological evaluation available",
     )
     with st.expander("Oracle Intelligence"):
+        if motion_label:
+            st.caption(motion_label)
         for layer, description in zip(LAYERS, status):
             st.caption(f"{layer} · {description}")
         if snapshot["model_disagreement"] is not None:
