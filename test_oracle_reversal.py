@@ -65,6 +65,30 @@ class RadarTests(TestCase):
             row, = publisher.outbox.events.values()
             self.assertEqual(row["id"], "radar:0")
 
+    def test_inline_summary_retains_recent_flip_and_clears_when_stale(self):
+        from streamlit.testing.v1 import AppTest
+
+        app = AppTest.from_string("""
+from datetime import datetime, timezone
+from types import SimpleNamespace
+import streamlit as st
+from oracle_reversal_ui import reversal_summary, update_reversal
+terms = SimpleNamespace(ticker="fixture")
+for second, p in enumerate([.7, .44, .44, .44, .44, .43]):
+    now = datetime.fromtimestamp(second, timezone.utc)
+    reading = update_reversal(terms, {"probability_yes": p, "source_ms": second * 1000}, now)
+if st.session_state.get("fixture_stale"):
+    now = datetime.fromtimestamp(10, timezone.utc)
+    reading = update_reversal(terms, {}, now)
+reversal_summary(reading, now)
+""").run()
+        self.assertFalse(list(app.exception))
+        self.assertTrue(any("Confirmed forecast flip to NO" in badge.value for badge in app.markdown))
+        self.assertEqual(len(app.session_state["oracle_reversal_timeline"]["events"]), 2)
+        app.session_state["fixture_stale"] = True
+        app.run()
+        self.assertTrue(any("Insufficient evidence" in badge.value for badge in app.markdown))
+
     def test_labels_require_causal_coverage_and_never_cross_close(self):
         radar = Radar()
         probabilities = [.7, .58, .44, .44, .44, .44, .44, .44]

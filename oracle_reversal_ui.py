@@ -1,16 +1,52 @@
 """Crimson Protocol reversal observations using the current forecast stream."""
 
+from math import expm1
+
 import pandas as pd
 import streamlit as st
 
 from oracle_reversal import HORIZONS, Radar
 
 
-def reversal_panel(terms, estimate, now):
+def update_reversal(terms, estimate, now):
     radar = st.session_state.get("oracle_reversal_radar")
     if radar is None:
         radar = st.session_state["oracle_reversal_radar"] = Radar()
-    reading = radar.update(terms.ticker, estimate, now.timestamp())
+    ticker = terms.ticker if terms else None
+    reading = radar.update(ticker, estimate, now.timestamp())
+    history = st.session_state.get("oracle_reversal_timeline", {})
+    events = history.get("events", []) if history.get("ticker") == ticker else []
+    p = reading.get("probability_yes")
+    if reading.get("event") and p is not None:
+        events = [*events[-29:], {"stamp": reading["stamp"], "yes": p, "event": reading["event"],
+                                  "state": reading["state"]}]
+    st.session_state["oracle_reversal_timeline"] = {"ticker": ticker, "events": events}
+    return reading
+
+
+def reversal_summary(reading, now):
+    state = reading["state"]
+    last = st.session_state["oracle_reversal_timeline"]["events"]
+    if (reading.get("probability_yes") is not None and last and last[-1]["event"] == "confirmed"
+            and 0 <= now.timestamp() - last[-1]["stamp"] <= 20
+            and not state.startswith(("Potential", "Confirmed"))):
+        seconds = int(now.timestamp() - last[-1]["stamp"])
+        state = f"{last[-1]['state']} · {seconds}s ago"
+    color = ("orange" if state.startswith("Potential") or "weakening" in state else
+             "violet" if state.startswith("Confirmed") else "gray")
+    st.badge("Forecast reversal · " + state, color=color)
+    details = []
+    if reading.get("velocity") is not None:
+        details.append(f"YES odds {100 * reading['velocity']:+.1f} pts/s")
+    index_change = reading.get("measured", {}).get("5-second return")
+    if index_change is not None:
+        details.append(f"CF index {100 * expm1(index_change):+.2f}% over 5s")
+    if details:
+        st.caption(" · ".join(details))
+
+
+def reversal_panel(reading):
+    radar = st.session_state["oracle_reversal_radar"]
     with st.expander("Oracle Reversal Radar"):
         st.write(reading["state"])
         p = reading.get("probability_yes")
@@ -38,12 +74,7 @@ def reversal_panel(terms, estimate, now):
         if st.checkbox("Show reversal markers", key="oracle_reversal_markers"):
             import altair as alt
 
-            key = "oracle_reversal_timeline"
-            history = st.session_state.get(key, {})
-            events = history.get("events", []) if history.get("ticker") == terms.ticker else []
-            if reading["event"]:
-                events = [*events[-29:], {"stamp": reading["stamp"], "yes": p, "event": reading["event"]}]
-            st.session_state[key] = {"ticker": terms.ticker, "events": events}
+            events = st.session_state["oracle_reversal_timeline"]["events"]
             series = pd.DataFrame(list(radar.samples), columns=["stamp", "yes"])
             line = alt.Chart(series).mark_line().encode(x="stamp:Q", y="yes:Q")
             if events:
@@ -54,4 +85,4 @@ def reversal_panel(terms, estimate, now):
             st.altair_chart(line, width="stretch")
         st.caption("Validated reversal probabilities unavailable at " +
                    ", ".join(f"{seconds}s" if seconds < 60 else f"{seconds // 60}m" for seconds in HORIZONS) +
-                   ". A confirmed flip describes Oracle’s forecast direction.")
+                   ". A confirmed flip describes Oracle’s settlement forecast. Price and Kalshi quotes can move differently.")
