@@ -121,6 +121,12 @@ def start_services(log, feed, get=os.environ.get, market=None):
             start_soak(kalshi, root)
     except (OSError, ValueError, TypeError):
         print("Kalshi contract worker unavailable. Check CF entitlement, signing key and storage.", flush=True)
+    try:
+        from oracle_finance_monitor import start_finance_monitor
+
+        start_finance_monitor(root, get)
+    except (OSError, ValueError, TypeError):
+        print("Finance monitor unavailable. Check the configured series and private directory.", flush=True)
     if webhook:
         directory = get("ATLAS_DISCORD_STATE_DIR") or get("ATLAS_ORACLE_DATA_DIR")
         if not directory:

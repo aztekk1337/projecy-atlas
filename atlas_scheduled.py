@@ -50,7 +50,11 @@ def read_book(ticker, fetch=urlopen):
     request = Request(MARKETS + url_quote(ticker, safe="") + "/orderbook?depth=5",
                       headers={"Accept": "application/json", "User-Agent": "AtlasOracle/1.0"})
     with fetch(request, timeout=5) as response:
-        raw = json.loads(response.read(256_000))["orderbook_fp"]
+        return parse_book(json.loads(response.read(256_000)))
+
+
+def parse_book(payload):
+    raw = payload["orderbook_fp"]
 
     def levels(side):
         return sorted((float(price), float(size)) for price, size in raw[side + "_dollars"]
