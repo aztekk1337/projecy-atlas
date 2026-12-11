@@ -19,7 +19,7 @@ def update_reversal(terms, estimate, now):
     p = reading.get("probability_yes")
     if reading.get("event") and p is not None:
         events = [*events[-29:], {"stamp": reading["stamp"], "yes": p, "event": reading["event"],
-                                  "state": reading["state"]}]
+                                  "state": reading["state"], "dominant": reading["dominant"]}]
     st.session_state["oracle_reversal_timeline"] = {"ticker": ticker, "events": events}
     return reading
 
@@ -28,6 +28,7 @@ def reversal_summary(reading, now):
     state = reading["state"]
     last = st.session_state["oracle_reversal_timeline"]["events"]
     if (reading.get("probability_yes") is not None and last and last[-1]["event"] == "confirmed"
+            and reading.get("dominant") == last[-1].get("dominant")
             and 0 <= now.timestamp() - last[-1]["stamp"] <= 20
             and not state.startswith(("Potential", "Confirmed"))):
         seconds = int(now.timestamp() - last[-1]["stamp"])
