@@ -3,6 +3,27 @@ import streamlit as st
 
 MOBILE_CSS = """
 <style>
+
+.st-key-oracle_forecast_summary {
+    padding: clamp(12px, 3vw, 20px);
+    border: 1px solid rgba(240, 71, 126, .34);
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(115, 18, 50, .26), rgba(22, 12, 20, .65));
+}
+.st-key-oracle_forecast_summary [data-testid="stMetric"] {
+    background: transparent; border: 0; padding: 4px 0;
+}
+.st-key-oracle_forecast_summary [data-testid="stMetricValue"] {
+    font-size: clamp(1.4rem, 5.7vw, 2.15rem);
+    font-weight: 650; font-variant-numeric: tabular-nums;
+}
+.st-key-oracle_contract_summary [data-testid="stMetric"] {
+    padding: 8px 10px;
+}
+.st-key-oracle_contract_summary [data-testid="stMetricValue"] {
+    font-size: clamp(1.05rem, 4.3vw, 1.45rem);
+    font-variant-numeric: tabular-nums;
+}
 @media (max-width: 700px) {
     .block-container {
         width: 100%; max-width: 100%; box-sizing: border-box;

@@ -51,40 +51,40 @@ def contract_panel(asset, kalshi_only=False):
         if quote.get("error"):
             st.caption(quote["error"])
         return
-    st.write(market["ticker"])
-    st.caption(f"Opens {market['open']} · closes {market['close']}")
-    a, b, c = st.columns(3)
-    a.metric("Contract countdown", countdown(market["close"], now.timestamp()))
     terms = official_terms(asset, market)
-    b.metric("Official price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
     ticks = []
     stream, reference_status = reference_connection_status()
     if terms and stream:
         ticks = stream.reference_ticks(terms.index, utc_now())
-    if ticks:
-        index = ticks[-1]["price"]
-        c.metric("CF index − target", f"{index - float(terms.target):+,.6g} USD")
-        st.caption(f"CF Benchmarks {terms.index} · ${index:,.{terms.precision}f} · settlement uses the rounded final-minute average")
-    else:
-        c.metric("CF index − target", "Unavailable")
     if terms and stream and not ticks:
         diagnostics = stream.reference_diagnostics(terms.index, utc_now())
         if diagnostics:
             reference_status = diagnostics[0]["Status"]
-    render_live_math(asset, terms, ticks, quote, reference_status if not ticks else None)
-    with st.expander("Validated machine-learning forecast"):
-        if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
-            render_validated_contract(asset, terms, ticks, quote, utc_now())
-    bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
-    no_bid, no_ask = quote.get("no_bid"), quote.get("no_ask")
-    def cents(value):
-        return "—" if value is None else f"{100 * value:.1f}¢"
-    st.caption(f"Kalshi {quote['status']} · YES {cents(bid)} bid / {cents(ask)} ask · "
-               f"NO {cents(no_bid)} bid / {cents(no_ask)} ask")
+    with st.container(key="oracle_forecast_summary"):
+        research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
+    with st.container(key="oracle_contract_summary"):
+        first, second = st.columns(2)
+        first.metric("Time left", countdown(market["close"], now.timestamp()))
+        second.metric("Price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
+        if ticks:
+            index = ticks[-1]["price"]
+            first, second = st.columns(2)
+            first.metric("CF Benchmarks index", f"${index:,.{terms.precision}f}")
+            second.metric("Distance to target", f"{index - float(terms.target):+,.{terms.precision}f} USD")
+        st.caption(f"Kalshi quotes · {quote.get('status', 'Unavailable')} · bid / ask")
+        yes, no = st.columns(2)
+        for column, side in ((yes, "yes"), (no, "no")):
+            values = [quote.get(f"{side}_{field}") for field in ("bid", "ask")]
+            shown = " / ".join("—" if value is None else f"{100 * value:.1f}¢" for value in values)
+            column.caption(f"**{side.upper()}** {shown}")
     if ticks:
         benchmark_chart(terms, ticks)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
+    render_live_details(asset, terms, quote, research, forecast_at)
+    with st.expander("Validated machine-learning forecast"):
+        if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
+            render_validated_contract(asset, terms, ticks, quote, utc_now())
     with st.expander("Market depth and latest trade"):
         depth = quote.get("depth_5")
         if depth is not None:
@@ -101,7 +101,11 @@ def contract_panel(asset, kalshi_only=False):
             st.caption(f"Observed contract volume · {volume['volume']:,.2f}")
     with st.expander("CF Benchmarks subscription diagnostics"):
         show_reference_diagnostics(asset)
-    with st.expander("Official settlement rules"):
+    with st.expander("Contract details and settlement rules"):
+        st.write(market["ticker"])
+        opened, closed = timestamp(market.get("open")), timestamp(market.get("close"))
+        if opened and closed:
+            st.caption(f"{opened:%b %d, %H:%M}–{closed:%H:%M} UTC")
         st.write(market.get("rules") or "Rules unavailable.")
         st.write(market.get("secondary_rules") or "")
 
@@ -159,72 +163,80 @@ def configured_temporary_research():
         return temporary_research(None)
 
 
-def render_live_math(asset, terms, ticks, quote, reference_status=None):
-    st.markdown("##### Experimental settlement probability")
-    st.caption("Official CF Benchmarks inputs · Unvalidated mathematical research")
+def render_live_math(terms, ticks, quote, reference_status=None):
     now = utc_now()
     research = live_forecast(terms, ticks, now)
     if terms:
         research["factors"] = factor_snapshot(terms, ticks, quote, research, now)
         attach_prime(terms, ticks, quote, research, now)
     gaussian = research.get("probability_yes")
+    outcome = settlement_call(gaussian)
+    if outcome == "NEUTRAL":
+        displayed = round(100 * gaussian, 1)
+        lean = "YES" if displayed > 50 else "NO" if displayed < 50 else None
+        st.markdown(f"#### Experimental lean · **{lean}**" if lean else "#### Experimental lean · **Even odds**")
+        st.caption("Low confidence · Forecast remains neutral")
+    elif gaussian is not None:
+        st.markdown(f"#### Oracle call · **{outcome}**")
+    else:
+        st.markdown("#### Oracle call · Insufficient evidence")
     a, b = st.columns(2)
     a.metric("Experimental YES", f"{gaussian:.1%}" if gaussian is not None else "Unavailable")
     b.metric("Experimental NO", f"{1 - gaussian:.1%}" if gaussian is not None else "Unavailable")
-    if gaussian is None:
-        st.caption("Outcome · INSUFFICIENT EVIDENCE")
+    if gaussian is not None:
+        st.progress(gaussian)
+        st.caption("Experimental settlement forecast · Fresh CF Benchmarks")
+    else:
         st.info(research["reason"])
         if terms and reference_status:
             st.caption(f"CF Benchmarks {terms.index} · {reference_status}")
         if "warmup_ticks" in research:
             st.progress(min(1., research["warmup_ticks"] / 30), text="Reference feed warm-up")
-        if terms:
-            factor_panel(research["factors"], research)
-            prime_panel(terms, research)
-            reversal_panel(terms, research, now)
+    return research, now
+
+
+def render_live_details(asset, terms, quote, research, now):
+    if terms is None:
+        return
+    gaussian = research.get("probability_yes")
+    if gaussian is None:
+        factor_panel(research["factors"], research)
+        prime_panel(terms, research)
+        reversal_panel(terms, research, now)
         return
     simulation = research["simulation"]
-    st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "
-               f"Required remaining average {research['required_average']:,.{terms.precision}f} USD")
-    p = simulation["probability_yes"]
-    low, high = simulation["simulation_probability_interval"]
-    st.caption(f"Student-t Monte Carlo YES {p:.1%} · NO {1-p:.1%} · "
-               f"simulation sampling interval {low:.1%}–{high:.1%}")
-    outcome = settlement_call(gaussian)
-    displayed = round(100 * gaussian, 1)
-    if outcome == "NEUTRAL":
-        lean = "YES" if displayed > 50 else "NO" if displayed < 50 else None
-        st.write(f"Experimental lean · **{lean}** · Low confidence" if lean else
-                 "Experimental lean · **Even odds**")
-        st.caption("Signal stays neutral until either outcome reaches 55%. "
-                   "With more time remaining, the possible settlement range is wider.")
-    else:
-        st.write(f"Most likely settlement · **{outcome}**")
-    st.caption(f"Data quality · Fresh official CF Benchmarks · Model agreement · "
-               f"{'Agree' if outcome == settlement_call(p) else 'Disagree'} · "
-               f"EWMA volatility {research['sigma_dollars_per_sqrt_second']:.4g} USD/√s")
-    bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
-    observation = quote.get("event") or {}
-    source, received = observation.get("source"), observation.get("received")
-    if (quote.get("status") == "Live" and (quote.get("contract") or {}).get("ticker") == terms.ticker
-            and source is not None and received is not None
-            and now.timestamp() - 3 <= source <= received <= now.timestamp()
-            and bid is not None and ask is not None and 0 <= bid <= ask <= 1):
-        midpoint = (bid + ask) / 2
-        difference = 100 * (gaussian - midpoint)
-        st.caption(f"Kalshi YES midpoint {midpoint:.1%} · Oracle YES difference {difference:+.1f} percentage points. "
-                   "Research comparison only.")
-    factor_panel(research["factors"], research)
-    prime_panel(terms, research)
-    reversal_panel(terms, research, now)
-    with st.expander("Uncertainty and feed timing"):
-        event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
+    event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
+    with st.expander("Model details and feed timing"):
+        st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "
+                   f"Required remaining average {research['required_average']:,.{terms.precision}f} USD")
+        p = simulation["probability_yes"]
+        low, high = simulation["simulation_probability_interval"]
+        st.caption(f"Student-t Monte Carlo YES {p:.1%} · NO {1-p:.1%} · "
+                   f"simulation sampling interval {low:.1%}–{high:.1%}")
+        outcome = settlement_call(gaussian)
+        st.caption(f"Data quality · Fresh official CF Benchmarks · Model agreement · "
+                   f"{'Agree' if outcome == settlement_call(p) else 'Disagree'} · "
+                   f"EWMA volatility {research['sigma_dollars_per_sqrt_second']:.4g} USD/√s")
+        bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
+        observation = quote.get("event") or {}
+        source, received = observation.get("source"), observation.get("received")
+        if (quote.get("status") == "Live" and (quote.get("contract") or {}).get("ticker") == terms.ticker
+                and source is not None and received is not None
+                and now.timestamp() - 3 <= source <= received <= now.timestamp()
+                and bid is not None and ask is not None and 0 <= bid <= ask <= 1):
+            midpoint = (bid + ask) / 2
+            difference = 100 * (gaussian - midpoint)
+            st.caption(f"Kalshi YES midpoint {midpoint:.1%} · Oracle YES difference {difference:+.1f} percentage points. "
+                       "Research comparison only.")
         st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "
                    f"{simulation['paths']} paths")
         st.caption(f"Conditional 90% settlement range {research['low_90']:,.4f}–{research['high_90']:,.4f} USD")
         st.caption(f"Reference source {event:%H:%M:%S UTC} · feed receipt lag "
                    f"{(research['received'] - research['source_ms'] / 1000) * 1000:,.0f} ms · "
                    f"source age at calculation {max(0, now.timestamp() - research['source_ms'] / 1000):.2f} s")
+    factor_panel(research["factors"], research)
+    prime_panel(terms, research)
+    reversal_panel(terms, research, now)
     if server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
         state = st.session_state.setdefault("oracle_probability_history", {})
         series = state.get("points", []) if state.get("ticker") == terms.ticker else []
