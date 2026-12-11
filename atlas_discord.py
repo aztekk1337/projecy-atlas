@@ -1,6 +1,6 @@
 """Crimson Intelligence Network publisher. Run with the always-on collector."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -118,21 +118,24 @@ def kalshi_service(get=os.environ.get):
         return None
     key, pem = get("ATLAS_KALSHI_KEY_ID"), get("ATLAS_KALSHI_PRIVATE_KEY")
     if key and pem:
-        research = str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true"
+        volume = str(get("ATLAS_LEVIATHAN_SHADOW", "")).strip().lower() == "true"
+        research = volume or str(get("ATLAS_QUANT_SHADOW_AUTHORIZED", "")).strip().lower() == "true"
         return KalshiStream(key, pem.replace("\\n", "\n"), research=research,
                             reference=str(get("ATLAS_CFBENCHMARKS_AUTHORIZED", "")).strip().lower() == "true",
-                            fast_reference=str(get("ATLAS_CFBENCHMARKS_5HZ_AUTHORIZED", "")).strip().lower() == "true").start()
+                            fast_reference=str(get("ATLAS_CFBENCHMARKS_5HZ_AUTHORIZED", "")).strip().lower() == "true",
+                            volume=volume).start()
     return None
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True, reversal=None):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True, reversal=None, leviathan=False):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
         self.contracts = contracts
         self.research = research
         self.reversal = reversal
+        self.leviathan = leviathan
         self.legacy = legacy
         self.started = time.monotonic()
         self.next_health = 0.
@@ -297,10 +300,12 @@ class Publisher:
                              if snapshot is not None else None, now)
             if self.kalshi is None:
                 continue
-            quote = self.kalshi.view(asset)
+            quote = self.kalshi.view(asset, now.timestamp())
             self.feed_status("Kalshi " + asset, quote["status"] in ("Live", "Delayed")
                              if quote["status"] != "Connecting" else None, now)
             market = quote.get("contract")
+            if self.leviathan and market:
+                self.leviathan_alert(asset, market["ticker"], quote.get("leviathan"), now)
             if quote["status"] != "Live" or not market:
                 continue
             bid, ask = quote.get("yes_bid"), quote.get("yes_ask")
@@ -319,6 +324,30 @@ class Publisher:
             elif previous:
                 continue
             self.state.put(key, {"ticker": ticker, "mid": mid, "at": now, "bid": bid, "ask": ask}, replace=True)
+
+    def leviathan_alert(self, asset, ticker, snapshot, now):
+        if not snapshot or not 0 <= now.timestamp() - snapshot["source"] <= 3:
+            return
+        trades = snapshot["large"]
+        spike = (snapshot.get("relative_5s") or 0) >= 3
+        if not trades and not spike and not snapshot.get("absorption"):
+            return
+        key = f"leviathan:{asset}"
+        previous = self.previous(key)
+        if previous and now - utc(previous["at"]) < timedelta(minutes=2):
+            return
+        if trades:
+            trade = trades[-1]
+            side = "YES" if trade["side"] > 0 else "NO"
+            detail = f"Large {side} aggressor print · {trade['quantity']:g} contracts · ${trade['notional']:,.2f} notional"
+            identity = f"trade:{trade['id']}"
+        else:
+            detail = snapshot.get("absorption") or f"Five-second volume {snapshot['relative_5s']:.1f}× prior window"
+            identity = f"flow:{int(snapshot['source']) // 120}"
+        self.notify(f"leviathan:{ticker}:{identity}", "Atlas Leviathan · Observed Kalshi flow",
+                    f"{asset} · {ticker}\n{detail}\nSource UTC {datetime.fromtimestamp(snapshot['source'], now.tzinfo).isoformat()}",
+                    GOLD, now)
+        self.state.put(key, {"at": now}, replace=True)
 
     def bloodhunt_alerts(self, now):
         if time.monotonic() < self.next_bloodhunt:

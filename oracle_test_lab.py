@@ -69,4 +69,7 @@ def test_lab(asset):
         st.json(checkpoints[level], expanded=1)
         with st.expander("Reversal evaluation"):
             st.json(report.get("reversal", []), expanded=1)
+            if "leviathan_reversal" in report:
+                st.caption("Leviathan volume ablation · Matched holdout")
+                st.json(report["leviathan_reversal"], expanded=1)
         st.caption("Research results require independent review before model promotion.")

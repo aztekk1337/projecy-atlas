@@ -6,6 +6,7 @@ from oracle_contract_model import CHECKPOINTS
 from oracle_adaptive_path import path_diagnostics
 from oracle_factors import factor_snapshot
 from oracle_jsonl import Journal
+from oracle_leviathan import checkpoint_snapshot
 from oracle_multi_signal import capture
 from oracle_prime import attach_prime
 from oracle_quant_adapter import LIVE_VERSION, live_forecast
@@ -70,6 +71,7 @@ class QuantArchive:
             diagnostics = None
         self.forecasts.put(row["id"], {**row, "champion_probability": champion,
                                       "adaptive_path": diagnostics,
+                                      "leviathan": checkpoint_snapshot(quote, now.timestamp(), terms.ticker),
                                       "multi_signal": capture(terms, quote, estimate, now)})
 
     def record_quote(self, terms, quote, ticks, now, champion, estimate_at):

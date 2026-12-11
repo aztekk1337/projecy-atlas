@@ -11,6 +11,7 @@ from threadpoolctl import threadpool_limits
 
 from oracle_factors import REGISTRY_VERSION
 from oracle_jsonl import utc
+from oracle_leviathan import research_features
 from oracle_quant_validation import compare
 
 VERSION = "kalshi-multi-signal-v1"
@@ -99,7 +100,7 @@ def factor_challengers(training, holdout):
     }
 
 
-def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100, study_factors=False):
+def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100, study_factors=False, study_leviathan=False):
     """Compare fixed challengers on one asset/checkpoint with a predeclared cutoff."""
     train, holdout, seen = [], [], set()
     for row in sorted(rows, key=lambda item: utc(item["as_of"])):
@@ -114,6 +115,8 @@ def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100, study_f
         if (result.get("source") != "Kalshi finalized market REST" or result.get("result") not in {"yes", "no"}
                 or utc(result["close"]) != close or not at < close <= settled
                 or not at.timestamp() - 3 <= signals["book_source"] <= signals["book_received"] <= at.timestamp()):
+            continue
+        if study_leviathan and research_features(row, at.timestamp()) is None:
             continue
         inputs = vector(row)
         if inputs is None:
@@ -140,6 +143,18 @@ def evaluate(rows, outcomes, holdout_start, min_train=150, min_test=100, study_f
     if study_factors:
         with threadpool_limits(limits=1):
             probabilities.update(factor_challengers(train, holdout))
+    if study_leviathan:
+        groups = {"leviathan_cortex_baseline": (), "leviathan_volume": (0,),
+                  "leviathan_order_flow": (1,), "leviathan_large_prints": (2,), "leviathan_all": (0, 1, 2)}
+        with threadpool_limits(limits=1):
+            for name, group in groups.items():
+                def feature_row(item):
+                    base, _, recorded, *_ = item
+                    return [*base, *factor_vector(recorded),
+                            *research_features(recorded, utc(recorded["as_of"]).timestamp(), group)]
+                model = make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=500))
+                model.fit([feature_row(item) for item in train], y)
+                probabilities[name] = model.predict_proba([feature_row(item) for item in holdout])[:, 1]
     scores, calibration = {}, {}
     for model, estimates in probabilities.items():
         pairs = [{"ticker": row["ticker"], "as_of": utc(row["as_of"]).timestamp(),
