@@ -13,7 +13,7 @@ from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
-from oracle_reversal_ui import reversal_panel
+from oracle_reversal_ui import reversal_panel, reversal_summary, update_reversal
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart
@@ -50,6 +50,7 @@ def contract_panel(asset, kalshi_only=False):
         st.info("Active contract unavailable. Waiting for synchronized Kalshi metadata.")
         if quote.get("error"):
             st.caption(quote["error"])
+        update_reversal(None, {}, now)
         return
     terms = official_terms(asset, market)
     ticks = []
@@ -62,6 +63,8 @@ def contract_panel(asset, kalshi_only=False):
             reference_status = diagnostics[0]["Status"]
     with st.container(key="oracle_forecast_summary"):
         research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
+        reversal = update_reversal(terms, research, forecast_at)
+        reversal_summary(reversal, forecast_at)
     with st.container(key="oracle_contract_summary"):
         first, second = st.columns(2)
         first.metric("Time left", countdown(market["close"], now.timestamp()))
@@ -81,7 +84,7 @@ def contract_panel(asset, kalshi_only=False):
         benchmark_chart(terms, ticks)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
-    render_live_details(asset, terms, quote, research, forecast_at)
+    render_live_details(asset, terms, quote, research, forecast_at, reversal)
     with st.expander("Validated machine-learning forecast"):
         if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
             render_validated_contract(asset, terms, ticks, quote, utc_now())
@@ -195,14 +198,14 @@ def render_live_math(terms, ticks, quote, reference_status=None):
     return research, now
 
 
-def render_live_details(asset, terms, quote, research, now):
+def render_live_details(asset, terms, quote, research, now, reversal):
     if terms is None:
         return
     gaussian = research.get("probability_yes")
     if gaussian is None:
         factor_panel(research["factors"], research)
         prime_panel(terms, research)
-        reversal_panel(terms, research, now)
+        reversal_panel(reversal)
         return
     simulation = research["simulation"]
     event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
@@ -236,7 +239,7 @@ def render_live_details(asset, terms, quote, research, now):
                    f"source age at calculation {max(0, now.timestamp() - research['source_ms'] / 1000):.2f} s")
     factor_panel(research["factors"], research)
     prime_panel(terms, research)
-    reversal_panel(terms, research, now)
+    reversal_panel(reversal)
     if server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"):
         state = st.session_state.setdefault("oracle_probability_history", {})
         series = state.get("points", []) if state.get("ticker") == terms.ticker else []
