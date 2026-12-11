@@ -13,6 +13,7 @@ from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
+from oracle_reversal_ui import reversal_panel
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart
@@ -180,6 +181,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
         if terms:
             factor_panel(research["factors"], research)
             prime_panel(terms, research)
+            reversal_panel(terms, research, now)
         return
     simulation = research["simulation"]
     st.caption(f"Gaussian with measured EWMA volatility · {research['observed_count']}/60 official window observations · "
@@ -214,6 +216,7 @@ def render_live_math(asset, terms, ticks, quote, reference_status=None):
                    "Research comparison only.")
     factor_panel(research["factors"], research)
     prime_panel(terms, research)
+    reversal_panel(terms, research, now)
     with st.expander("Uncertainty and feed timing"):
         event = pd.Timestamp(research["source_ms"], unit="ms", tz="UTC")
         st.caption(f"Gaussian Monte Carlo YES {simulation['gaussian_probability_yes']:.1%} · "

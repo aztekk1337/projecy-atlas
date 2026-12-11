@@ -131,7 +131,13 @@ def start_services(log, feed, get=os.environ.get, market=None):
 
                 research = (QuantArchive(root) if root and
                             str(get("ATLAS_QUANT_DISCORD_AUTHORIZED", "")).strip().lower() == "true" else None)
-                Publisher(directory, log, feed, webhook, kalshi,
+                reversal = None
+                if research and str(get("ATLAS_REVERSAL_DISCORD_AUTHORIZED", "")).strip().lower() == "true":
+                    from oracle_jsonl import Journal
+                    from pathlib import Path
+
+                    reversal = Journal(Path(root) / "reversal-events.jsonl", timestamp_field="as_of")
+                Publisher(directory, log, feed, webhook, kalshi, reversal=reversal,
                           contracts=ContractArchive(root) if root else None, research=research,
                           legacy=str(get("ATLAS_LEGACY_DISCORD_ALERTS", "")).lower() == "true").start()
             except (OSError, ValueError):
