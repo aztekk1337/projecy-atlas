@@ -126,7 +126,7 @@ def production_panel():
     st.selectbox("Market", ASSETS, key="oracle_asset")
     asset = st.session_state.oracle_asset
     page = st.selectbox("Oracle view", [
-        "Live Probability Engine", "Market Scanner", "Prediction History",
+        "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
         "Model Performance", "Test Lab", "System Health", "Settings",
     ], key="oracle_performance_view")
     if page in ("Prediction History", "Model Performance", "System Health"):
@@ -143,6 +143,10 @@ def production_panel():
         from oracle_scanner import scanner_panel
 
         scanner_panel()
+    elif page == "Finance 15m":
+        from oracle_finance_ui import finance_panel
+
+        finance_panel()
     elif page in ("Prediction History", "Model Performance"):
         from oracle_performance import kalshi_performance
         from oracle_jsonl import utc_now

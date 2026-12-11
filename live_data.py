@@ -29,13 +29,17 @@ def nonnegative(value):
         return None
 
 def parse_markets(payload, asset, now):
+    return parse_series_markets(payload, SERIES[asset], now)
+
+
+def parse_series_markets(payload, series_ticker, now):
     rows=[]
     for m in payload.get("markets",[]):
         if not isinstance(m,dict):
             continue
         ticker=m.get("ticker")
         start,end=timestamp(m.get("open_time")),timestamp(m.get("close_time"))
-        if not isinstance(ticker,str) or not ticker.startswith(SERIES[asset]+"-"):
+        if not isinstance(ticker,str) or not ticker.startswith(series_ticker+"-"):
             continue
         if m.get("status") not in ("active","open") or not start or not end or not start<=now<end:
             continue
