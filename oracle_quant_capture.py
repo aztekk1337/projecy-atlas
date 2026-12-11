@@ -4,6 +4,7 @@ from pathlib import Path
 
 from oracle_contract_model import CHECKPOINTS
 from oracle_adaptive_path import path_diagnostics
+from oracle_apex import collect as apex_evidence
 from oracle_factors import factor_snapshot
 from oracle_jsonl import Journal
 from oracle_leviathan import checkpoint_snapshot
@@ -69,8 +70,16 @@ class QuantArchive:
             diagnostics = path_diagnostics(terms, estimate)
         except (ArithmeticError, KeyError, TypeError, ValueError):
             diagnostics = None
+        try:
+            apex = apex_evidence(terms, estimate, quote, now)
+            attribution = {"version": apex["version"], "contributors": apex["contributors"],
+                           "decision": apex["decision"],
+                           "observed_layers": [name for name, item in apex["layers"].items()
+                                               if item["quality"] != "Unavailable"]}
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            attribution = None
         self.forecasts.put(row["id"], {**row, "champion_probability": champion,
-                                      "adaptive_path": diagnostics,
+                                      "adaptive_path": diagnostics, "apex_attribution": attribution,
                                       "leviathan": checkpoint_snapshot(quote, now.timestamp(), terms.ticker),
                                       "multi_signal": capture(terms, quote, estimate, now)})
 

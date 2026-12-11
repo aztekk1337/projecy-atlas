@@ -3,6 +3,7 @@
 import argparse
 import json
 
+from oracle_apex_validation import evaluate as evaluate_apex
 from oracle_contract_service import ContractArchive
 from oracle_jsonl import utc
 from oracle_prime_validation import evaluate as evaluate_prime
@@ -27,6 +28,10 @@ def settlement_report(quant, archive, asset, level, start):
     report["settled"] = len(verified)
     candidates = [row for row in quant.forecasts.values()
                   if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION]
+    try:
+        report["apex"] = evaluate_apex(candidates, outcomes, start)
+    except (ArithmeticError, ValueError) as error:
+        report["apex"] = {"status": "research_fit_unavailable", "reason": type(error).__name__}
     report["multi_signal"] = evaluate_multi_signal(candidates, outcomes, start)
     report["leviathan"] = evaluate_multi_signal(candidates, outcomes, start, study_leviathan=True)
     report["factor_study"] = evaluate_multi_signal(candidates, outcomes, start, study_factors=True)
