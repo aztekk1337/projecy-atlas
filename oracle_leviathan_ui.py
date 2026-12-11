@@ -18,7 +18,7 @@ def leviathan_panel(asset, quote, now):
             sources["Coinbase"] = coinbase_connection().volume_view(asset, at)
         if server_opt_in("ATLAS_KRAKEN_AUTHORIZED"):
             sources["Kraken"] = kraken_trade_connection().volume_view(asset, at)
-        rows, prints = [], []
+        rows, prints, profiles = [], [], []
         for source, snapshot in sources.items():
             if not snapshot or not 0 <= at - snapshot["source"] <= 3:
                 st.caption(f"{source} · No fresh executed trade")
@@ -39,6 +39,12 @@ def leviathan_panel(asset, quote, now):
                     st.caption(f"{source} · Relative volume {snapshot['relative_5s']:.2f}× prior 5s")
             if snapshot["acceleration_5s"] is not None:
                 st.caption(f"{source} · Volume rate change {snapshot['acceleration_5s']:+,.2f} {snapshot['unit']}/s")
+            if snapshot.get("exhaustion"):
+                st.caption(f"{source} · {snapshot['exhaustion']} · Heuristic")
+            if profile := snapshot.get("profile"):
+                profiles.extend({"Exchange": source, "Unit": snapshot["unit"],
+                                 "Observed seconds": round(snapshot["profile_coverage_seconds"], 1),
+                                 **item} for item in profile["bins"])
             if snapshot["absorption"]:
                 st.caption(f"{source} · {snapshot['absorption']} · Heuristic")
             if snapshot["divergence"]:
@@ -59,6 +65,9 @@ def leviathan_panel(asset, quote, now):
             st.caption("Coinbase and Kraken · Five-second pressure " + ("agrees" if spot[0] * spot[1] > 0 else "differs"))
         if rows:
             st.dataframe(pd.DataFrame(rows), hide_index=True)
+        if profiles:
+            st.caption("Recent executed volume by price band · Up to 12 busiest bands per exchange")
+            st.dataframe(pd.DataFrame(profiles), hide_index=True)
         if prints:
             st.caption("Recent prints above the prior observed 99th percentile")
             st.dataframe(pd.DataFrame(prints), hide_index=True)

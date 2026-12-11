@@ -100,20 +100,25 @@ class TradeTape:
         if self.latest is None or not 0 <= now - self.latest <= 3:
             return None
         amounts = [[0., 0., 0., 0., 0] for _ in WINDOWS]
-        prior = 0.
-        prices = []
+        prior = prior_delta = 0.
+        prices, prior_prices, profile_trades = [], [], []
         future_or_latest = None
         for trade in self.rows:
             if not trade.source <= trade.receipt <= now:
                 continue
             age = now - trade.source
+            display_price = trade.price if self.exchange != "Kalshi" or trade.direction > 0 else 1 - trade.price
             if age <= 5:
-                prices.append((trade.source, trade.price if self.exchange != "Kalshi" or trade.direction > 0
-                               else 1 - trade.price))
+                prices.append((trade.source, display_price))
+            elif age <= 10:
+                prior_prices.append((trade.source, display_price))
             future_or_latest = max(trade.source, future_or_latest or trade.source)
             volume = trade.quantity if self.exchange == "Kalshi" else trade.notional
             if 5 < age <= 10:
                 prior += volume
+                prior_delta += trade.direction * volume
+            if age <= 60:
+                profile_trades.append((display_price, trade.direction, volume))
             index = bisect_left(WINDOWS, age)
             if index < len(WINDOWS):
                 stats = amounts[index]
@@ -138,9 +143,8 @@ class TradeTape:
         short = windows.get("5")
         recent_volume = short["buy"] + short["sell"] if short else None
         large = [trade for trade in self.large if now - 15 <= trade.source <= trade.receipt <= now]
-        prices.sort()
-        change = ((prices[-1][1] - prices[0][1]) / prices[0][1]
-                  if len(prices) >= 2 and prices[0][1] > 0 else None)
+        change = price_change(prices)
+        earlier_change = price_change(prior_prices)
         delta = short["delta"] if short else None
         relative = recent_volume / prior if self.start <= now - 10 and prior and recent_volume is not None else None
         pressure = short["imbalance"] if short else None
@@ -148,17 +152,55 @@ class TradeTape:
         if (relative is not None and relative >= 2 and pressure is not None and abs(pressure) >= .6
                 and change is not None and change * pressure <= 0):
             absorption = "Possible seller absorption" if pressure > 0 else "Possible buyer absorption"
+        exhaustion = exhaustion_warning(prior, prior_delta, earlier_change, recent_volume, pressure, change) if self.start <= now - 10 else None
+        profile = volume_profile(profile_trades, self.exchange, prices[-1][1] if prices else None)
         return {"version": VERSION, "exchange": self.exchange, "source": future_or_latest,
                 "unit": "contracts" if self.exchange == "Kalshi" else "USD notional",
                 "windows": windows, "relative_5s": relative, "absorption": absorption,
                 "acceleration_5s": (recent_volume-prior) / 5 if self.start <= now - 10 and recent_volume is not None else None,
-                "price_change_5s": change,
+                "price_change_5s": change, "exhaustion": exhaustion,
+                "profile": profile, "profile_coverage_seconds": min(60., now - self.start),
                 "divergence": change is not None and delta is not None and change * delta < 0,
                 "large_count": len(large), "large_delta": sum(
                     trade.direction * (trade.quantity if self.exchange == "Kalshi" else trade.notional) for trade in large),
                 "large": [{"id": trade.identifier, "source": trade.source, "receipt": trade.receipt,
                            "price": trade.price, "notional": trade.notional, "quantity": trade.quantity,
                            "side": trade.direction} for trade in large[-5:]]}
+
+
+def price_change(points):
+    if len(points) < 2:
+        return None
+    ordered = sorted(points)
+    return (ordered[-1][1] - ordered[0][1]) / ordered[0][1] if ordered[0][1] > 0 else None
+
+
+def exhaustion_warning(prior, prior_delta, prior_move, recent, pressure, move):
+    """Require previous directional price and flow, then reduced current participation."""
+    if (not prior or recent is None or pressure is None or prior_move is None or move is None
+            or abs(prior_delta) / prior < .6 or prior_move * prior_delta <= 0 or recent > .6 * prior):
+        return None
+    sign = 1 if prior_delta > 0 else -1
+    if pressure * sign > .2 or move * sign > abs(prior_move) * .25:
+        return None
+    return "Possible buying exhaustion" if sign > 0 else "Possible selling exhaustion"
+
+
+def volume_profile(trades, exchange, reference):
+    """Aggregate observed 60-second prints into a bounded price-level profile."""
+    if not trades or reference is None or reference <= 0:
+        return None
+    step = .01 if exchange == "Kalshi" else max(.000001, reference * .0005)
+    levels = {}
+    for price, side, volume in trades:
+        key = math.floor(price / step + 1e-9)
+        bucket = levels.setdefault(key, [0., 0.])
+        bucket[0 if side > 0 else 1] += volume
+    top = sorted(levels, key=lambda key: (-sum(levels[key]), key))[:12]
+    rows = [{"low": key * step, "high": (key + 1) * step,
+             "positive": levels[key][0], "negative": levels[key][1]} for key in sorted(top)]
+    return {"bins": rows, "step": step, "total_bins": len(levels),
+            "total_volume": sum(sum(amounts) for amounts in levels.values())}
 
 
 def liquidity(history, book, now):

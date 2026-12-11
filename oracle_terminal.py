@@ -5,6 +5,7 @@ from pathlib import Path
 import streamlit as st
 
 from oracle_chart import chart_payload
+from oracle_leviathan_overlay import markers_for_bars
 
 # A static, repository-owned module. Market data is serialized separately by Streamlit.
 JAVASCRIPT = Path(__file__).resolve().parent / "static" / "oracle" / "terminal.js"
@@ -30,7 +31,7 @@ def live_chart(asset, candles, model, markers, limit, quote):
     chart_component(key="oracle_terminal_chart", data=data)
 
 
-def benchmark_chart(terms, ticks):
+def benchmark_chart(terms, ticks, marker_state=None):
     # These are published index points, represented as flat one-second bars.
     bars = {}
     for tick in ticks:
@@ -38,7 +39,8 @@ def benchmark_chart(terms, ticks):
         bars[when] = {"time": when, "open": price, "high": price, "low": price, "close": price}
     last = ticks[-1]
     chart_component(key="oracle_kalshi_index_chart", data={
-        "asset": terms.index, "range": 180, "bars": list(bars.values()), "markers": [],
+        "asset": terms.index, "range": 180, "bars": list(bars.values()),
+        "markers": markers_for_bars(marker_state, bars) if marker_state else [],
         "price": last["price"], "status": "Live", "received": last["received"],
         "trade_time": last["source_ms"] / 1000, "source_label": "Index",
         "target": {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker},

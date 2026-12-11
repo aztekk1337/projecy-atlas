@@ -12,6 +12,7 @@ from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
 from oracle_leviathan_ui import leviathan_panel
+from oracle_leviathan_overlay import update_markers
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
 from oracle_cortex_ui import cortex_panel
@@ -82,8 +83,21 @@ def contract_panel(asset, kalshi_only=False):
             values = [quote.get(f"{side}_{field}") for field in ("bid", "ask")]
             shown = " / ".join("—" if value is None else f"{100 * value:.1f}¢" for value in values)
             column.caption(f"**{side.upper()}** {shown}")
+    marker_state = None
+    if terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
+        at = utc_now().timestamp()
+        key = "oracle_leviathan_markers"
+        history = st.session_state.get(key, {})
+        prior = history.get("state") if history.get("ticker") == terms.ticker else None
+        current = update_markers(prior, quote.get("leviathan"), at)
+        st.session_state[key] = {"ticker": terms.ticker, "state": current}
+        if st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers"):
+            marker_state = current
     if ticks:
-        benchmark_chart(terms, ticks)
+        if marker_state is None:
+            benchmark_chart(terms, ticks)
+        else:
+            benchmark_chart(terms, ticks, marker_state)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
     leviathan_panel(asset, quote, utc_now())
