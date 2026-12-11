@@ -123,8 +123,19 @@ def production_panel():
 
         configured_temporary_research()
 
-    st.selectbox("Market", ASSETS, key="oracle_asset")
+    from atlas_market_nav import market_sidebar, remember_choice, selection
+
+    if market_sidebar() == "finance":
+        from oracle_finance_ui import finance_panel
+
+        finance_panel()
+        return
+
+    st.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
+                 on_change=remember_choice, args=("atlas_crypto", "oracle_asset"))
     asset = st.session_state.oracle_asset
+    if st.session_state.pop("atlas_reset_crypto_view", False):
+        st.session_state["oracle_performance_view"] = "Live Probability Engine"
     page = st.selectbox("Oracle view", [
         "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
         "Model Performance", "Test Lab", "System Health", "Settings",
@@ -143,10 +154,15 @@ def production_panel():
         from oracle_scanner import scanner_panel
 
         scanner_panel()
-    elif page == "Finance 15m":
-        from oracle_finance_ui import finance_panel
+        with st.expander("Discover more Kalshi crypto series"):
+            if st.toggle("Load additional crypto markets", key="atlas_discover_crypto"):
+                from oracle_finance_ui import additional_crypto_panel
 
-        finance_panel()
+                additional_crypto_panel()
+    elif page == "Finance 15m":
+        st.query_params["atlas_market"] = "finance"
+        st.session_state["atlas_reset_crypto_view"] = True
+        st.rerun()
     elif page in ("Prediction History", "Model Performance"):
         from oracle_performance import kalshi_performance
         from oracle_jsonl import utc_now

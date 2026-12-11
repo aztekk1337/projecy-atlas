@@ -62,25 +62,27 @@ class FinanceFeed:
             except (URLError, OSError, ValueError):
                 return None, "Kalshi finance data is temporarily unavailable."
 
-    def catalog(self):
-        raw, error = self.read("series", {"category": "Financials"}, 8_000_000)
+    def catalog(self, category="Financials"):
+        if category not in ("Financials", "Crypto"):
+            raise ValueError("Unsupported Kalshi catalog category")
+        raw, error = self.read("series", {"category": category}, 8_000_000)
         if error:
             return [], error
         rows = raw.get("series")
         if not isinstance(rows, list):
-            return [], "Kalshi returned an invalid Financials catalog."
+            return [], "Kalshi returned an invalid market catalog."
         result = []
         for item in rows:
             if not isinstance(item, dict):
                 continue
             ticker = item.get("ticker")
-            if (item.get("category") != "Financials" or item.get("frequency") != "fifteen_min"
+            if (item.get("category") != category or item.get("frequency") != "fifteen_min"
                     or not isinstance(ticker, str) or not SERIES_ID.fullmatch(ticker)):
                 continue
             sources = tuple(str(source["name"])[:100] for source in (item.get("settlement_sources") or [])
                             if isinstance(source, dict) and source.get("name"))
             tags = item.get("tags") or []
-            group = ("FX" if "Foreign Exchange" in tags else
+            group = ("Crypto" if category == "Crypto" else "FX" if "Foreign Exchange" in tags else
                      "Treasury yields" if "Interest Rates" in tags else "Indexes and other financials")
             result.append(FinanceSeries(ticker, str(item.get("title") or ticker)[:120], group, sources))
         return sorted({row.ticker: row for row in result}.values(), key=lambda row: (row.group, row.title)), ""
@@ -107,6 +109,19 @@ class FinanceFeed:
                 break
             cursor = following
         return [], ""
+
+    def orderbook(self, series, ticker):
+        if not SERIES_ID.fullmatch(series.ticker) or not valid_contract_ticker(series, ticker):
+            raise ValueError("Invalid finance market ticker")
+        from atlas_scheduled import parse_book
+
+        raw, error = self.read(f"markets/{ticker}/orderbook", {"depth": 5}, 256_000)
+        if error:
+            return {}, error
+        try:
+            return parse_book(raw), ""
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return {}, "Kalshi returned an invalid order-book snapshot."
 
     def recent_results(self, series):
         if not SERIES_ID.fullmatch(series.ticker):
@@ -149,3 +164,24 @@ def quote_status(row, now):
     if observed is None or now - observed > timedelta(seconds=30) or observed > now:
         return "Stale"
     return "REST snapshot"
+
+
+def valid_contract_ticker(series, ticker):
+    return (isinstance(ticker, str) and ticker.startswith(series.ticker + "-")
+            and bool(re.fullmatch(r"[A-Z0-9-]{1,96}", ticker)))
+
+
+def settlement_adapter(series, row):
+    """Classify published methodology without inventing a licensed feed mapping."""
+    text = f"{row.get('rules', '')} {row.get('secondary_rules', '')}".lower()
+    methodology = "See official contract rules"
+    reference = "No authorized reference mapping"
+    if series.group != "Crypto" and "pyth" in text:
+        if series.group == "Treasury yields" and "candlestick" in text:
+            methodology = "Pyth preceding one-minute candle close"
+        elif series.group == "FX" and "close price" in text:
+            methodology = "Pyth exchange-rate close"
+    if "source agencies (in priority order)" in text:
+        methodology = "Kalshi source-priority rules"
+    return {"method": methodology, "reference": reference, "forecast": "Unavailable",
+            "validation": "No independent evaluation for this settlement method"}
