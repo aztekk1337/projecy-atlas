@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from oracle_contract_model import CHECKPOINTS
+from oracle_adaptive_path import path_diagnostics
 from oracle_factors import factor_snapshot
 from oracle_jsonl import Journal
 from oracle_multi_signal import capture
@@ -63,7 +64,12 @@ class QuantArchive:
         if estimate["status"] != "research_only_unvalidated":
             self.coverage.put(row["id"], row)
             return
+        try:
+            diagnostics = path_diagnostics(terms, estimate)
+        except (ArithmeticError, KeyError, TypeError, ValueError):
+            diagnostics = None
         self.forecasts.put(row["id"], {**row, "champion_probability": champion,
+                                      "adaptive_path": diagnostics,
                                       "multi_signal": capture(terms, quote, estimate, now)})
 
     def record_quote(self, terms, quote, ticks, now, champion, estimate_at):

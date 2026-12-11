@@ -127,7 +127,7 @@ def production_panel():
     asset = st.session_state.oracle_asset
     page = st.selectbox("Oracle view", [
         "Live Probability Engine", "Market Scanner", "Prediction History",
-        "Model Performance", "System Health", "Settings",
+        "Model Performance", "Test Lab", "System Health", "Settings",
     ], key="oracle_performance_view")
     if page in ("Prediction History", "Model Performance", "System Health"):
         from atlas_scheduled_ui import scheduled_panel
@@ -149,6 +149,10 @@ def production_panel():
 
         st.button("Refresh prediction log")
         kalshi_performance(asset, utc_now(), view=page)
+    elif page == "Test Lab":
+        from oracle_test_lab import test_lab
+
+        test_lab(asset)
     elif page == "System Health":
         from infrastructure_health import infrastructure_panel
 
