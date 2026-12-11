@@ -11,6 +11,7 @@ from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
 from oracle_factor_ui import factor_panel
+from oracle_leviathan_ui import leviathan_panel
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
 from oracle_cortex_ui import cortex_panel
@@ -85,6 +86,7 @@ def contract_panel(asset, kalshi_only=False):
         benchmark_chart(terms, ticks)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
+    leviathan_panel(asset, quote, utc_now())
     render_live_details(asset, terms, quote, research, forecast_at, reversal)
     with st.expander("Validated machine-learning forecast"):
         if st.toggle("Show validated ML forecast", key="oracle_show_validated"):

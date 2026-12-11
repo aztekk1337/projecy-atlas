@@ -9,7 +9,7 @@ import streamlit as st
 
 from live_data import timestamp
 from live_ui import server_opt_in
-from market_streams import CoinbaseStream, KalshiStream
+from market_streams import CoinbaseStream, KalshiStream, KrakenTradeStream
 
 
 def setting(name, default=None):
@@ -26,12 +26,17 @@ def setting(name, default=None):
 
 @st.cache_resource
 def coinbase_connection():
-    return CoinbaseStream().start()
+    return CoinbaseStream(volume=server_opt_in("ATLAS_LEVIATHAN_SHADOW")).start()
 
 
 @st.cache_resource
-def kalshi_connection(key_id, pem, reference=False, fast=False, research=False):
-    return KalshiStream(key_id, pem.replace("\\n", "\n"), reference=reference, fast_reference=fast, research=research).start()
+def kalshi_connection(key_id, pem, reference=False, fast=False, research=False, volume=False):
+    return KalshiStream(key_id, pem.replace("\\n", "\n"), reference=reference, fast_reference=fast, research=research, volume=volume).start()
+
+
+@st.cache_resource
+def kraken_trade_connection():
+    return KrakenTradeStream().start()
 
 
 def exchange_quote(asset):
@@ -44,9 +49,10 @@ def exchange_quote(asset):
 def configured_kalshi():
     key_id, pem = setting("ATLAS_KALSHI_KEY_ID"), setting("ATLAS_KALSHI_PRIVATE_KEY")
     if server_opt_in("ATLAS_KALSHI_AUTHORIZED") and key_id and pem:
+        volume = server_opt_in("ATLAS_LEVIATHAN_SHADOW")
         return kalshi_connection(key_id, pem, server_opt_in("ATLAS_CFBENCHMARKS_AUTHORIZED"),
                                  server_opt_in("ATLAS_CFBENCHMARKS_5HZ_AUTHORIZED"),
-                                 server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED"))
+                                 server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED") or volume, volume)
     return None
 
 

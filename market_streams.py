@@ -19,11 +19,13 @@ from websockets.exceptions import InvalidStatus, WebSocketException
 from websockets.sync.client import connect
 
 from live_data import SERIES, kalshi_markets, timestamp
+from oracle_leviathan import TradeTape, normalize
 
 COINBASE_WS = "wss://ws-feed.exchange.coinbase.com"
 KALSHI_PATH = "/trade-api/ws/v2"
 KALSHI_WS = "wss://external-api-ws.kalshi.com" + KALSHI_PATH
 PRODUCTS = {f"{asset}-USD" for asset in SERIES}
+KRAKEN_PRODUCTS = {f"{asset}/USD" for asset in SERIES}
 MARKET_CHANNELS = ["ticker", "trade", "orderbook_delta"]
 
 
@@ -195,7 +197,8 @@ class MarketSocket:
 
 
 class CoinbaseStream(MarketSocket):
-    def __init__(self, dial=connect):
+    def __init__(self, dial=connect, volume=False):
+        self.volume = volume
         super().__init__(COINBASE_WS, dial=dial)
         self.reset()
 
@@ -204,6 +207,7 @@ class CoinbaseStream(MarketSocket):
         self.trades = {}
         self.tickers = {}
         self.last_heartbeat = time.monotonic()
+        self.tapes = {}
 
     def session(self, socket):
         socket.send(json.dumps({"type": "subscribe", "product_ids": sorted(PRODUCTS),
@@ -228,6 +232,12 @@ class CoinbaseStream(MarketSocket):
                     return
                 if kind == "ticker":
                     self.record_latency(product.split("-")[0], message, received)
+                if self.volume and kind == "match":
+                    trade = normalize("Coinbase", message, when, received)
+                    if trade is not None:
+                        if product not in self.tapes:
+                            self.tapes[product] = TradeTape("Coinbase")
+                        self.tapes[product].observe(trade)
                 destination = self.tickers if kind == "ticker" else self.trades
                 previous = destination.get(product)
                 if previous is None or when >= previous["source"]:
@@ -262,13 +272,64 @@ class CoinbaseStream(MarketSocket):
                     "ask": float(min(asks)) if asks and book_status == "Live" else None,
                     "book_status": book_status, "error": self.error}
 
+    def volume_view(self, asset, now):
+        with self.lock:
+            tape = self.tapes.get(f"{asset}-USD")
+            return tape.view(now) if self.connected and tape else None
+
+
+class KrakenTradeStream(MarketSocket):
+    def __init__(self, dial=connect):
+        super().__init__("wss://ws.kraken.com/v2", dial=dial)
+        self.reset()
+
+    def reset(self):
+        self.tapes = {}
+
+    def session(self, socket):
+        socket.send(json.dumps({"method": "subscribe", "params": {
+            "channel": "trade", "symbol": [f"{asset}/USD" for asset in SERIES], "snapshot": False}}))
+        seen = time.monotonic()
+        while not self.stop.is_set():
+            message = self.receive(socket)
+            if message:
+                seen = time.monotonic()
+                if message.get("success") is False:
+                    raise RecoverStream("Kraken rejected trade subscription")
+                self.apply(message, time.time())
+            if time.monotonic() - seen > 15:
+                raise RecoverStream("Kraken trade socket timed out")
+
+    def apply(self, message, received):
+        rows = message.get("data")
+        if message.get("channel") != "trade" or message.get("type") != "update" or not isinstance(rows, list):
+            return
+        with self.lock:
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                symbol = row.get("symbol")
+                if symbol not in KRAKEN_PRODUCTS:
+                    continue
+                trade = normalize("Kraken", row, source_time({"time": row.get("timestamp")}), received)
+                if trade is not None:
+                    if symbol not in self.tapes:
+                        self.tapes[symbol] = TradeTape("Kraken")
+                    self.tapes[symbol].observe(trade)
+
+    def volume_view(self, asset, now):
+        with self.lock:
+            tape = self.tapes.get(f"{asset}/USD")
+            return tape.view(now) if self.connected and tape else None
+
 
 class KalshiStream(MarketSocket):
-    def __init__(self, key_id, pem, dial=connect, discover=None, research=False, reference=False, fast_reference=False):
+    def __init__(self, key_id, pem, dial=connect, discover=None, research=False, reference=False, fast_reference=False, volume=False):
         key = serialization.load_pem_private_key(pem.encode(), password=None)
         kalshi_headers(key_id, key)  # Validate algorithm before starting a thread.
         super().__init__(KALSHI_WS, headers=lambda: kalshi_headers(key_id, key), dial=dial)
         self.research = research
+        self.volume = volume
         from oracle_contract_data import INDICES
         from oracle_reference import ReferenceSubscriptions
 
@@ -294,6 +355,8 @@ class KalshiStream(MarketSocket):
     def reset(self):
         self.books, self.sequences, self.tickers, self.trades = {}, {}, {}, {}
         self.book_flow, self.trade_flow = {}, {}
+        self.tapes = {}
+        self.depth_history = {}
 
     def throttled(self, retry):
         with self.lock:
@@ -430,6 +493,12 @@ class KalshiStream(MarketSocket):
             elif kind == "trade":
                 observation = event(payload, payload, received)
                 self.trades[ticker] = observation
+                if self.volume:
+                    trade = normalize("Kalshi", payload, observation["source"], received)
+                    if trade is not None:
+                        if ticker not in self.tapes:
+                            self.tapes[ticker] = TradeTape("Kalshi")
+                        self.tapes[ticker].observe(trade)
                 count = decimal(payload.get("count_fp"))
                 trade_id, side = payload.get("trade_id"), payload.get("taker_side")
                 if (self.research and isinstance(trade_id, str) and count is not None and count > 0
@@ -577,7 +646,17 @@ class KalshiStream(MarketSocket):
                                  "sell_volume_5s": sum(max(0, -signed) for signed in signed_volumes) if trades else None,
                                  "signed_trade_volume_5s": sum(signed_volumes) if trades else None,
                                  "largest_observed_trade_5s": max(map(abs, signed_volumes)) if trades else None})
+            tape = self.tapes.get(ticker)
+            volume_data = tape.view(now) if self.connected and tape else None
+            if self.volume and research:
+                from oracle_leviathan import liquidity
+
+                history = self.depth_history.setdefault(ticker, deque(maxlen=15))
+                snapshot = liquidity(history, research, now)
+                if volume_data:
+                    volume_data["liquidity"] = snapshot
             return {"contract": dict(contract), "status": status, "event": observation,
+                    "leviathan": volume_data,
                     "research_book": research,
                     "volume_observation": volume, "depth_5": depth,
                     "trade": self.trades.get(ticker), "error": self.error, **prices}

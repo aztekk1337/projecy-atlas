@@ -13,12 +13,13 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from oracle_jsonl import utc
+from oracle_leviathan import research_features
 from oracle_reversal import HORIZONS, Thresholds, VERSION
 
 MARKET = ("Order-flow imbalance", "Cumulative volume delta", "Microprice deviation")
 
 
-def eligible(rows, horizon, config=Thresholds()):
+def eligible(rows, horizon, config=Thresholds(), study_leviathan=False):
     """Choose at most one matched observation per contract to avoid overlapping labels."""
     groups = defaultdict(list)
     for row in rows:
@@ -59,16 +60,21 @@ def eligible(rows, horizon, config=Thresholds()):
             for name in MARKET:
                 value = book.get(name)
                 x.extend((sign * value if value is not None else 0., float(value is not None)))
+            if study_leviathan:
+                flow = research_features(row, issued.timestamp())
+                if flow is None:
+                    continue
+                x.extend(flow)
             crossing = int(sign * (row["probability_yes"] - .5) <= 0)
             yield issued, boundary, x, int(flip is not None), crossing, (
                 (utc(flip["as_of"]) - issued).total_seconds() if flip else None)
             break
 
 
-def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100):
+def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100, study_leviathan=False):
     if horizon not in HORIZONS:
         raise ValueError("Unsupported reversal horizon")
-    dataset = sorted(eligible(rows, horizon), key=lambda row: row[0])
+    dataset = sorted(eligible(rows, horizon, study_leviathan=study_leviathan), key=lambda row: row[0])
     pre = [row for row in dataset if row[1] < holdout]
     test = [row for row in dataset if row[0] >= holdout]
     split = max(min_train, len(pre) * 2 // 3)
@@ -96,7 +102,10 @@ def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=
                                  "observed_rate": float(np.asarray(y)[bins == i].mean())} for i in np.unique(bins)]}
 
     methods = {"simple_crossing": scores([r[4] for r in test])}
-    for name, count in (("motion_only_ablation", 4), ("motion_and_flow", 10)):
+    variants = [("motion_only_ablation", 4), ("motion_and_flow", 10)]
+    if study_leviathan:
+        variants.append(("motion_flow_and_leviathan", len(fit[0][2])))
+    for name, count in variants:
         model = make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=300))
         model.fit([row[2][:count] for row in fit], [row[3] for row in fit])
         calibration_x = model.decision_function([row[2][:count] for row in calibration]).reshape(-1, 1)

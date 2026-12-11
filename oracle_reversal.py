@@ -147,6 +147,7 @@ class ReversalRecorder:
     def record(self, terms, ticks, quote, now):
         from oracle_factors import factor_snapshot
         from oracle_jsonl import Journal
+        from oracle_leviathan import checkpoint_snapshot
         from oracle_prime import attach_prime
         from oracle_quant_adapter import live_forecast
 
@@ -165,6 +166,9 @@ class ReversalRecorder:
             self.day = day
         key = f"{terms.ticker}:{int(stamp * 1000)}:{VERSION}"
         row = {**terms.as_record(), **reading, "as_of": now, "id": key, "radar_version": VERSION}
+        flow = checkpoint_snapshot(quote, now.timestamp(), terms.ticker)
+        if flow:
+            row["leviathan"] = flow
         self.samples.put(key, row)
         if reading["event"]:
             self.events.put(key, row)

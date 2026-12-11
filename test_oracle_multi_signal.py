@@ -57,3 +57,12 @@ class MultiSignalTests(TestCase):
         self.assertIn("independent_reference_factors", study["models"])
         self.assertIn("market_informed_factors", study["models"])
         self.assertIn("independent_without_momentum", study["models"])
+        from oracle_leviathan import VERSION as LEVIATHAN_VERSION
+        for row in rows[1:]:
+            row["leviathan"] = {"version": LEVIATHAN_VERSION,
+                                "source": row["as_of"].timestamp() - .5,
+                                "pressure": .1, "large_count": 2, "depth_fraction_change": -.2}
+        volume = evaluate(rows, outcomes, start, min_train=5, min_test=4, study_leviathan=True)
+        self.assertEqual((volume["training_contracts"], volume["holdout_contracts"]), (6, 5))
+        self.assertIn("leviathan_cortex_baseline", volume["models"])
+        self.assertIn("leviathan_all", volume["models"])

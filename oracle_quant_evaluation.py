@@ -28,6 +28,7 @@ def settlement_report(quant, archive, asset, level, start):
     candidates = [row for row in quant.forecasts.values()
                   if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION]
     report["multi_signal"] = evaluate_multi_signal(candidates, outcomes, start)
+    report["leviathan"] = evaluate_multi_signal(candidates, outcomes, start, study_leviathan=True)
     report["factor_study"] = evaluate_multi_signal(candidates, outcomes, start, study_factors=True)
     report["prime_consensus"] = evaluate_prime(candidates, outcomes, start)
     if verified:
