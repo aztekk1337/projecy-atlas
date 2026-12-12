@@ -559,6 +559,11 @@ class KalshiStream(MarketSocket):
             row["Socket reconnects"] = max(0, self.connections - 1)
         return rows
 
+    def micro_view(self, ticker, now):
+        with self.lock:
+            tape = self.tapes.get(ticker)
+            return tape.micro_view(now) if self.connected and tape else None
+
     @staticmethod
     def research_top(yes, no):
         if not yes or not no:

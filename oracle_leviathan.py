@@ -96,6 +96,15 @@ class TradeTape:
         self.rows.append(trade)
         return True
 
+    def micro_view(self, now):
+        from oracle_microflow import VERSION, candles, features
+
+        if self.latest is None or not 0 <= now - self.latest <= 3:
+            return None
+        bars = candles(self.rows, now, self.exchange)
+        return {"version": VERSION, "source": self.latest, "unit": "contracts" if self.exchange == "Kalshi"
+                else "USD notional", "bars": bars, "features": features(bars)}
+
     def view(self, now):
         if self.latest is None or not 0 <= now - self.latest <= 3:
             return None

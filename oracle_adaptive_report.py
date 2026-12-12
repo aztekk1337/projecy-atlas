@@ -31,6 +31,7 @@ def report_for(directory, asset, holdout):
             "settlement": {checkpoint: settlement_report(quant, archive, asset, checkpoint, holdout)
                            for checkpoint in RESEARCH_CHECKPOINTS},
             "reversal": [evaluate(samples, horizon, holdout) for horizon in HORIZONS],
+            "microflow_reversal": [evaluate(samples, horizon, holdout, study_microflow=True) for horizon in HORIZONS],
             "leviathan_reversal": [evaluate(samples, horizon, holdout, study_leviathan=True)
                                    for horizon in (5, 10, 15, 30, 60)]}
 

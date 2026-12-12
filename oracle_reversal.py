@@ -121,6 +121,13 @@ class Radar:
         opposite_sign = -1 if origin == "YES" else 1 if origin == "NO" else 0
         confirming = [name for name in pressure if measured.get(name, 0) * opposite_sign > 0]
         conflicting = [name for name in pressure if measured.get(name, 0) * opposite_sign < 0]
+        micro = estimate.get("microflow") or {}
+        signals = micro.get("features") or {}
+        if micro.get("source") is not None and 0 <= now - micro["source"] <= 3:
+            if "body_acceleration" in signals:
+                measured["Micro candle acceleration"] = signals["body_acceleration"]
+            if "streak" in signals:
+                measured["Micro candle streak"] = signals["streak"]
         self.last = {"state": state, "event": event, "dominant": self.dominant,
                      "origin": origin, "previous_probability": prior, "probability_yes": p, "stamp": stamp,
                      "velocity": velocity, "acceleration": acceleration, "cusum": self.drift,
@@ -155,6 +162,8 @@ class ReversalRecorder:
         estimate = live_forecast(terms, ticks, now, simulate=False)
         estimate["factors"] = factor_snapshot(terms, ticks, quote, estimate, now)
         attach_prime(terms, ticks, quote, estimate, now)
+        if quote.get("microflow"):
+            estimate["microflow"] = quote["microflow"]
         previous = radar.samples[-1][0] if radar.ticker == terms.ticker and radar.samples else None
         reading = radar.update(terms.ticker, estimate, now.timestamp())
         stamp = reading.get("stamp")
@@ -169,6 +178,8 @@ class ReversalRecorder:
         flow = checkpoint_snapshot(quote, now.timestamp(), terms.ticker)
         if flow:
             row["leviathan"] = flow
+        if quote.get("microflow"):
+            row["microflow"] = quote["microflow"]
         self.samples.put(key, row)
         if reading["event"]:
             self.events.put(key, row)

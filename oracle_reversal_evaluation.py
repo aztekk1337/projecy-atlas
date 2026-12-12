@@ -14,12 +14,13 @@ from sklearn.preprocessing import StandardScaler
 
 from oracle_jsonl import utc
 from oracle_leviathan import research_features
+from oracle_microflow import research_vector as micro_features
 from oracle_reversal import HORIZONS, Thresholds, VERSION
 
 MARKET = ("Order-flow imbalance", "Cumulative volume delta", "Microprice deviation")
 
 
-def eligible(rows, horizon, config=Thresholds(), study_leviathan=False):
+def eligible(rows, horizon, config=Thresholds(), study_leviathan=False, study_microflow=False):
     """Choose at most one matched observation per contract to avoid overlapping labels."""
     groups = defaultdict(list)
     for row in rows:
@@ -65,16 +66,21 @@ def eligible(rows, horizon, config=Thresholds(), study_leviathan=False):
                 if flow is None:
                     continue
                 x.extend(flow)
+            if study_microflow:
+                micro = micro_features(row, issued.timestamp())
+                if micro is None:
+                    continue
+                x.extend(micro)
             crossing = int(sign * (row["probability_yes"] - .5) <= 0)
             yield issued, boundary, x, int(flip is not None), crossing, (
                 (utc(flip["as_of"]) - issued).total_seconds() if flip else None)
             break
 
 
-def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100, study_leviathan=False):
+def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100, study_leviathan=False, study_microflow=False):
     if horizon not in HORIZONS:
         raise ValueError("Unsupported reversal horizon")
-    dataset = sorted(eligible(rows, horizon, study_leviathan=study_leviathan), key=lambda row: row[0])
+    dataset = sorted(eligible(rows, horizon, study_leviathan=study_leviathan, study_microflow=study_microflow), key=lambda row: row[0])
     pre = [row for row in dataset if row[1] < holdout]
     test = [row for row in dataset if row[0] >= holdout]
     split = max(min_train, len(pre) * 2 // 3)
@@ -104,7 +110,9 @@ def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=
     methods = {"simple_crossing": scores([r[4] for r in test])}
     variants = [("motion_only_ablation", 4), ("motion_and_flow", 10)]
     if study_leviathan:
-        variants.append(("motion_flow_and_leviathan", len(fit[0][2])))
+        variants.append(("motion_flow_and_leviathan", len(fit[0][2]) - (3 if study_microflow else 0)))
+    if study_microflow:
+        variants.append(("motion_flow_and_micro_candles", len(fit[0][2])))
     for name, count in variants:
         model = make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=300))
         model.fit([row[2][:count] for row in fit], [row[3] for row in fit])

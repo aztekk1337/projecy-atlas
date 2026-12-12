@@ -45,3 +45,12 @@ def benchmark_chart(terms, ticks, marker_state=None):
         "trade_time": last["source_ms"] / 1000, "source_label": "Index",
         "target": {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker},
     })
+
+def micro_chart(asset, ticker, snapshot):
+    # Trades contribute OHLC. Both empty and unverified seconds stay whitespace.
+    allowed = ("time", "open", "high", "low", "close")
+    bars = [{key: value for key, value in row.items() if key in allowed} for row in snapshot["bars"]]
+    chart_component(key="oracle_micro_candles", data={
+        "asset": f"{asset}:{ticker}:micro", "range": 600, "bars": bars, "markers": [],
+        "price": None, "status": "Observed executions", "seconds_visible": True,
+    })

@@ -16,7 +16,9 @@ def observe(terms, estimate, radar, now):
     motion = {str(window): value for window in (5, 15, 30)
               if (value := probability_motion(samples, now.timestamp(), window=window, max_gap=3.)) is not None}
     seconds = (terms.closes - now).total_seconds()
-    return {"quality": "Fresh official input", "path": out, "motion": motion, "disagreement": disagreement,
+    micro = estimate.get("microflow") or {}
+    fresh_micro = micro.get("source") is not None and 0 <= now.timestamp() - micro["source"] <= 3
+    return {"microflow": micro.get("features") if fresh_micro else None, "quality": "Fresh official input", "path": out, "motion": motion, "disagreement": disagreement,
             "volatility_ratio": regime_value, "seconds_remaining": seconds,
             "phase": "Final seconds" if seconds <= 10 else "Official settlement window" if seconds <= 60
                      else "Late contract" if seconds <= 180 else "Mid-contract" if seconds <= 600

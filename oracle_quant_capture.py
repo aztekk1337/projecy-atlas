@@ -57,6 +57,8 @@ class QuantArchive:
         estimate = live_forecast(terms, ticks, now)
         estimate["factors"] = factor_snapshot(terms, ticks, quote, estimate, now)
         attach_prime(terms, ticks, quote, estimate, now)
+        if quote.get("microflow"):
+            estimate["microflow"] = quote["microflow"]
         self.record_estimate(terms, quote, now, estimate, champion)
 
     def record_estimate(self, terms, quote, now, estimate, champion=None):

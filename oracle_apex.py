@@ -5,6 +5,7 @@ import math
 
 from oracle_adaptive_path import path_diagnostics
 from oracle_leviathan import checkpoint_snapshot
+from oracle_microflow import shock_events
 from oracle_quant_adapter import LIVE_VERSION
 from oracle_prime import quote_divergence
 
@@ -107,6 +108,14 @@ def collect(terms, estimate, quote, now, reversal=None):
             add("Paradox", "Observed", {"flow_opposes_gaussian": opposite}, tape["source"],
                 "Kalshi executions and CF Benchmarks",
                 "Opposing evidence" if opposite else "No opposing pressure in this comparison")
+    micro = quote.get("microflow") or {}
+    micro_at = micro.get("source")
+    if micro_at is not None and 0 <= at - micro_at <= 3 and micro.get("features"):
+        add("Micro-Flow", "Shadow", micro["features"], micro_at, "Kalshi executions",
+            version=micro["version"])
+    warnings = shock_events(quote, micro, at)
+    if warnings and tape:
+        add("Market Shock Radar", "Shadow", {"warnings": warnings}, tape["source"], "Kalshi executions")
     gaps = {
         "Quant": "Fresh official settlement inputs required", "Prime": "No eligible Prime observation",
         "Vision": "Contiguous completed index bars required", "Cortex": "No eligible path diagnostics",
@@ -117,6 +126,8 @@ def collect(terms, estimate, quote, now, reversal=None):
         "Catalyst": "Verified point-in-time economic calendar required", "Nemesis": "Offline matched-error report",
         "Paradox": "Both settlement estimate and fresh measured flow required",
         "Phantom": "No eligible simulation", "Chronos": "Verified partial settlement observations required",
+        "Micro-Flow": "No contiguous fresh executed candle measurements",
+        "Market Shock Radar": "No corroborating measurements or rule-based warning",
         "Sentinel": "No eligible reference evidence", "Evolution": "Offline evaluation and promotion review",
     }
     for name, reason in gaps.items():
