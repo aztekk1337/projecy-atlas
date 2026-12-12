@@ -7,6 +7,7 @@ from sklearn.linear_model import LogisticRegression
 
 from oracle_leviathan import research_features
 from oracle_multi_signal import factor_vector
+from oracle_microflow import research_vector as micro_features
 from oracle_jsonl import utc
 from oracle_prime_validation import MEMBERS, fit_weights
 from oracle_quant_validation import compare
@@ -66,7 +67,7 @@ def evaluate(rows, outcomes, cutoff, min_fit=120, min_calibration=50, min_holdou
         prime = [estimates.get(name) for name in MEMBERS]
         seen.add(ticker)
         eligible.append((row, at, close, resolved, float(p), int(outcome["result"] == "yes"),
-                         reference, flow, market, prime, condition))
+                         reference, flow, market, prime, condition, micro_features(row, at.timestamp())))
     before = [item for item in eligible if item[3] < cutoff]
     split = max(min_fit, len(before) * 2 // 3)
     calibration = before[split:]
@@ -152,6 +153,17 @@ def evaluate(rows, outcomes, cutoff, min_fit=120, min_calibration=50, min_holdou
             results[name]["versus_midpoint"] = compare(pairs(t, prediction, [item[8] for item in t]),
                                                        min_contracts=min_holdout)
 
+    micro_cohort = [[item for item in group if item[11] is not None] for group in (fit, calibration, test)]
+    mf, mc, mt = micro_cohort
+    if (len(mf) >= min_fit and len(mc) >= min_calibration and len(mt) >= min_holdout
+            and len({item[5] for item in mf}) == 2 and len({item[5] for item in mc}) == 2):
+        for name, columns in {
+            "micro_cohort_reference_ablation": lambda item: item[6],
+            "micro_cohort_market_informed": lambda item: item[6] + item[11],
+        }.items():
+            _, predictions, _ = study(mf, mc, mt, columns)
+            results[name] = metrics(mt, predictions)
+
     prime_fit = [item for item in fit if all(p is not None and 0 <= p <= 1 for p in item[9])]
     prime_index = [i for i, item in enumerate(test) if all(p is not None and 0 <= p <= 1 for p in item[9])]
     if len(prime_fit) >= min_fit and len(prime_index) >= min_holdout:
@@ -167,4 +179,5 @@ def evaluate(rows, outcomes, cutoff, min_fit=120, min_calibration=50, min_holdou
                           "apex_direction_errors": sum((p >= .5) != item[5] for item, p in group)}
     return {"version": VERSION, "status": "research_only", **counts, "error_counts_by_regime": failures,
             "market_cohort": dict(zip(("fit", "calibration", "holdout"), map(len, matched))),
+            "microflow_cohort": dict(zip(("fit", "calibration", "holdout"), map(len, micro_cohort))),
             "models": results}

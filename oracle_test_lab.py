@@ -72,4 +72,7 @@ def test_lab(asset):
             if "leviathan_reversal" in report:
                 st.caption("Leviathan volume ablation · Matched holdout")
                 st.json(report["leviathan_reversal"], expanded=1)
+            if "microflow_reversal" in report:
+                st.caption("Micro-Flow reversal ablation · Matched holdout")
+                st.json(report["microflow_reversal"], expanded=1)
         st.caption("Research results require independent review before model promotion.")

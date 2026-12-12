@@ -129,6 +129,11 @@ def production_panel():
         from oracle_finance_ui import finance_panel
 
         finance_panel()
+        with st.expander("Live Intel"):
+            if st.toggle("Show official announcements", key="atlas_finance_intel"):
+                from oracle_terminal_expansion_ui import live_intel_panel
+
+                live_intel_panel()
         return
 
     st.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
@@ -138,7 +143,7 @@ def production_panel():
         st.session_state["oracle_performance_view"] = "Live Probability Engine"
     page = st.selectbox("Oracle view", [
         "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
-        "Model Performance", "Test Lab", "System Health", "Settings",
+        "Model Performance", "Test Lab", "Live Intel", "System Health", "Settings",
     ], key="oracle_performance_view")
     if page in ("Prediction History", "Model Performance", "System Health"):
         from atlas_scheduled_ui import scheduled_panel
@@ -173,6 +178,10 @@ def production_panel():
         from oracle_test_lab import test_lab
 
         test_lab(asset)
+    elif page == "Live Intel":
+        from oracle_terminal_expansion_ui import live_intel_panel
+
+        live_intel_panel()
     elif page == "System Health":
         from infrastructure_health import infrastructure_panel
 

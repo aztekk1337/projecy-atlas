@@ -44,6 +44,10 @@ class ApexTests(TestCase):
                                        "pressure": .3 if i % 2 else -.3}})
             outcomes[ticker] = {"close": close, "settled_at": close + timedelta(seconds=1),
                                 "result": "yes" if i % 2 else "no", "source": "Kalshi finalized market REST"}
+        from oracle_microflow import VERSION
+        for row in rows:
+            row["microflow"] = {"version": VERSION, "source": row["as_of"].timestamp() - 1,
+                                "features": {"streak": 3, "body_acceleration": .01, "volume": 15.}}
         cutoff = BASE + timedelta(minutes=15 * 30)
         outcomes["29"]["settled_at"] = cutoff
         outcomes["38"]["source"] = "Unofficial"
@@ -52,6 +56,7 @@ class ApexTests(TestCase):
         self.assertEqual(result["fit"] + result["calibration"], 29)
         self.assertEqual(result["holdout"], 8)
         self.assertEqual(result["models"]["market_informed_residual"]["versus_midpoint"]["n"], 8)
+        self.assertIn("micro_cohort_market_informed", result["models"])
         weights = result["models"]["reference_bayesian_mixture"]["weights"]
         self.assertAlmostEqual(sum(weights.values()), 1.)
         self.assertEqual(evaluate([], {}, cutoff)["status"], "insufficient_sample")

@@ -116,6 +116,7 @@ class ContractWorker:
         self.previous_books = {}
         self.models = {}
         self.reversal = None
+        self.microflow = False
         self.last_sample = {}
         self.retrain_at = 0.
         self.resolve_at = 0.
@@ -156,6 +157,16 @@ class ContractWorker:
                             save_proxy(self.archive, terms, now, checkpoint(seconds), estimate)
                 except (ValueError, OSError, TypeError) as error:
                     print(f"Oracle Coinbase experiment {asset}: {type(error).__name__}", flush=True)
+            if self.microflow:
+                from oracle_quant_capture import research_checkpoint
+
+                if self.reversal or self.quant and research_checkpoint(seconds) is not None:
+                    try:
+                        micro = self.market.micro_view(terms.ticker, now.timestamp())
+                        if micro:
+                            quote["microflow"] = {field: micro[field] for field in ("source", "version", "features")}
+                    except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError) as error:
+                        print(f"Oracle Micro-Flow {asset}: {type(error).__name__}", flush=True)
             if self.reversal:
                 try:
                     self.reversal.record(terms, ticks, quote, now)
@@ -225,6 +236,7 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
         from oracle_reversal import ReversalRecorder
 
         worker.reversal = ReversalRecorder(root)
+    worker.microflow = str(get("ATLAS_MICROFLOW_SHADOW", "")).strip().lower() == "true"
     from atlas_worker import supervise_worker
 
     supervise_worker("oracle-contract-worker", worker.run)

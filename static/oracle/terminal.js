@@ -37,6 +37,10 @@ function initialize(host, latency, api) {
 
 function draw(state, data) {
     const bars = data.bars;
+    if (state.secondsVisible !== Boolean(data.seconds_visible)) {
+        state.secondsVisible = Boolean(data.seconds_visible);
+        state.chart.timeScale().applyOptions({secondsVisible: state.secondsVisible});
+    }
     if (state.asset !== data.asset || state.range !== data.range) {
         state.series.setData(bars);
         state.bars = new Map(bars.map(bar => [bar.time, bar]));

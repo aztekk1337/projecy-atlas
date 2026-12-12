@@ -21,6 +21,7 @@ from oracle_reversal_ui import reversal_panel, reversal_summary, update_reversal
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart
+from oracle_terminal_expansion_ui import opening_card, terminal_flow_panel
 
 
 @st.cache_data(ttl=10, max_entries=8, show_spinner=False)
@@ -61,6 +62,14 @@ def contract_panel(asset, kalshi_only=False):
     stream, reference_status = reference_connection_status()
     if terms and stream:
         ticks = stream.reference_ticks(terms.index, utc_now())
+    micro = None
+    if terms and stream and server_opt_in("ATLAS_MICROFLOW_SHADOW"):
+        try:
+            micro = stream.micro_view(terms.ticker, utc_now().timestamp())
+            if micro:
+                quote["microflow"] = {field: micro[field] for field in ("source", "version", "features")}
+        except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
+            micro = None
     if terms and stream and not ticks:
         diagnostics = stream.reference_diagnostics(terms.index, utc_now())
         if diagnostics:
@@ -101,7 +110,15 @@ def contract_panel(asset, kalshi_only=False):
             benchmark_chart(terms, ticks, marker_state)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
+    terminal_flow_panel(asset, quote, micro, utc_now())
     leviathan_panel(asset, quote, utc_now())
+    if terms and server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED") and (root := archive_path(setting)):
+        from oracle_quant_ui import quant_archive
+
+        try:
+            opening_card(terms, quant_archive(root), contract_archive(root))
+        except (OSError, ValueError):
+            st.caption("Opening forecast archive unavailable.")
     render_live_details(asset, terms, quote, research, forecast_at, reversal)
     with st.expander("Validated machine-learning forecast"):
         if st.toggle("Show validated ML forecast", key="oracle_show_validated"):
@@ -190,6 +207,8 @@ def render_live_math(terms, ticks, quote, reference_status=None):
     if terms:
         research["factors"] = factor_snapshot(terms, ticks, quote, research, now)
         attach_prime(terms, ticks, quote, research, now)
+        if quote.get("microflow"):
+            research["microflow"] = quote["microflow"]
     gaussian = research.get("probability_yes")
     outcome = settlement_call(gaussian)
     if outcome == "NEUTRAL":

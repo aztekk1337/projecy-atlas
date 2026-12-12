@@ -45,6 +45,9 @@ def cortex_panel(terms, estimate, reading, now):
         st.caption("Contract phase · " + research["phase"])
         for window, stats in research["motion"].items():
             st.caption(f"{window}s YES odds velocity · {100 * stats['velocity']:+.2f} points/s")
+        if signals := research.get("microflow"):
+            st.caption(f"Executed micro-candles · Streak {signals['streak']:+d} · "
+                       f"Body acceleration {signals['body_acceleration']:+.4g}")
         path = research["path"]
         st.caption(f"Conditional index shift to 45% YES {path['shift_to_45_yes']:+,.4f} USD · "
                    f"to 55% YES {path['shift_to_55_yes']:+,.4f} USD")
