@@ -66,7 +66,27 @@ def test_lab(asset):
         st.caption(f"{asset} · Holdout begins {report['holdout_start']}")
         checkpoints = report["settlement"]
         level = st.selectbox("Settlement checkpoint (minutes)", list(checkpoints))
-        st.json(checkpoints[level], expanded=1)
+        checkpoint = checkpoints[level]
+        scorecard = checkpoint.get("apex", {}).get("matched_scorecard") or checkpoint.get("matched_scorecard")
+        if scorecard:
+            st.subheader("Matched settlement scorecard")
+            st.caption("Models are scored on the same finalized contracts at this checkpoint. Lower Brier score and log loss are better.")
+            labels = {"student_t_vs_gaussian": "Student-t vs Gaussian",
+                      "correction_vs_gaussian": "Residual correction vs Gaussian",
+                      "correction_vs_student_t": "Residual correction vs Student-t"}
+            st.dataframe(pd.DataFrame([
+                {"Comparison": labels[key], "Contracts": score["n"],
+                 "Candidate Brier": score.get("candidate_brier"),
+                 "Baseline Brier": score.get("baseline_brier"),
+                 "Candidate log loss": score.get("candidate_logloss"),
+                 "Baseline log loss": score.get("baseline_logloss"),
+                 "Status": ("Scored" if "candidate_brier" in score else "Insufficient sample")}
+                for key, score in scorecard.items()
+            ]), hide_index=True)
+            if "correction_vs_gaussian" not in scorecard:
+                st.caption("The residual correction needs separate historical training, calibration and holdout samples.")
+        with st.expander("Detailed checkpoint results"):
+            st.json(checkpoint, expanded=1)
         with st.expander("Reversal evaluation"):
             st.json(report.get("reversal", []), expanded=1)
             if "leviathan_reversal" in report:

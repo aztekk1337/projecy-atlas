@@ -6,6 +6,7 @@ import json
 from oracle_apex_validation import evaluate as evaluate_apex
 from oracle_contract_service import ContractArchive
 from oracle_jsonl import utc
+from oracle_model_scorecard import matched_scorecard
 from oracle_prime_validation import evaluate as evaluate_prime
 from oracle_multi_signal import evaluate as evaluate_multi_signal
 from oracle_quant_adapter import LIVE_VERSION
@@ -26,6 +27,7 @@ def settlement_report(quant, archive, asset, level, start):
     report = {"attempted": len(attempts), "forecasted": len(all_rows), "comparisons": {}}
     verified = [row for row in all_rows if row["ticker"] in outcomes]
     report["settled"] = len(verified)
+    report["matched_scorecard"] = matched_scorecard(all_rows, outcomes, start)
     candidates = [row for row in quant.forecasts.values()
                   if row["asset"] == asset and row["checkpoint"] == level and row["model_version"] == LIVE_VERSION]
     try:
