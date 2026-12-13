@@ -36,6 +36,9 @@ class SqlArchiveTests(TestCase):
         reopened = ContractArchive(self.root).confirmed_calls.calls
         self.assertFalse(reopened.put(self.key, {**row, "pick": "NO"}))
         self.assertEqual(reopened.entries[self.key]["pick"], "YES")
+        stats, size = self.root.status()
+        self.assertGreaterEqual(next(row["records"] for row in stats if row["journal"] == calls.name), 1)
+        self.assertGreater(size, 0)
         expired = dict(row, close=now - timedelta(minutes=1))
         self.assertFalse(reopened.put(self.key + "-expired", expired))
         with self.assertRaises(RuntimeError):

@@ -19,3 +19,4 @@ GRANT SELECT ON oracle_live_forecasts, oracle_live_outcomes, oracle_collection_f
 GRANT SELECT, INSERT ON oracle_contract_journal TO atlas_oracle_app;
 GRANT USAGE, SELECT ON SEQUENCE oracle_contract_journal_seq_seq TO atlas_oracle_app;
 GRANT SELECT ON oracle_contract_journal TO atlas_oracle_backup;
+GRANT SELECT ON SEQUENCE oracle_contract_journal_seq_seq TO atlas_oracle_backup;

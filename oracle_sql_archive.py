@@ -41,6 +41,18 @@ class SqlArchive:
     def journal(self, name):
         return SqlJournal(self.dsn, name)
 
+    def status(self):
+        try:
+            with psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
+                db.execute("SET LOCAL statement_timeout = '5s'")
+                rows = db.execute(
+                    "SELECT journal, count(*) AS records, max(stored_at) AS latest_write FROM oracle_contract_journal GROUP BY journal ORDER BY journal"
+                ).fetchall()
+                size = db.execute("SELECT pg_total_relation_size('oracle_contract_journal') AS bytes").fetchone()
+            return rows, size["bytes"]
+        except psycopg.Error:
+            raise OSError("PostgreSQL contract archive unavailable") from None
+
 
 def journal(root, name):
     if isinstance(root, SqlArchive):

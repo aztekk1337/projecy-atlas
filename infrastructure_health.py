@@ -50,6 +50,7 @@ def infrastructure_panel(asset, kalshi_only=False):
 def verification_panel():
     from oracle_verification import ledger_checks, contract_checks, kalshi_heartbeat_check
     from oracle_contract_service import archive_path, ContractArchive
+    from oracle_sql_archive import SqlArchive
     st.subheader("Automatic verification")
     st.caption("Refreshes every 30 seconds while this view is open. Settlement checks run on the collector, not the browser.")
     dsn = configured_storage()
@@ -70,6 +71,11 @@ def verification_panel():
     root = archive_path(setting)
     if root:
         try:
+            if isinstance(root, SqlArchive):
+                journals, used_bytes = root.status()
+                st.caption(f"PostgreSQL Kalshi archive · {sum(row['records'] for row in journals):,} committed records · {used_bytes / 1048576:.2f} MiB (table and indexes)")
+                if journals:
+                    st.dataframe(pd.DataFrame(journals).rename(columns={"journal": "Journal", "records": "Records", "latest_write": "Last committed UTC"}), hide_index=True)
             archive = ContractArchive(root)
             checks.extend(contract_checks(archive.confirmed_calls.history(archive.settled(), now), now))
         except (OSError, ValueError, KeyError, TypeError):
