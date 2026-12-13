@@ -43,6 +43,15 @@ def infrastructure_panel(asset, kalshi_only=False):
     st.subheader("Kalshi reference feed")
     show_reference_diagnostics(asset)
     discord_health()
+    verification_panel()
+
+
+@st.fragment(run_every=30)
+def verification_panel():
+    from oracle_verification import ledger_checks, contract_checks
+    from oracle_contract_service import archive_path, ContractArchive
+    st.subheader("Automatic verification")
+    st.caption("Refreshes every 30 seconds while this view is open. Settlement checks run on the collector, not the browser.")
     dsn = configured_storage()
     if not dsn:
         st.info("Prediction storage requires a persistent writable ATLAS_ORACLE_DATA_DIR.")
@@ -56,6 +65,20 @@ def infrastructure_panel(asset, kalshi_only=False):
         return
     st.success("Prediction storage · " + ("JSONL available" if dsn[0] == "jsonl" else "PostgreSQL reachable"))
     now = datetime.now(timezone.utc)
+    checks = ledger_checks(workers, activity, now)
+    root = archive_path(setting)
+    if root:
+        try:
+            archive = ContractArchive(root)
+            checks.extend(contract_checks(archive.confirmed_calls.history(archive.settled(), now), now))
+        except (OSError, ValueError, KeyError, TypeError):
+            checks.append({"Check": "Official Kalshi call results", "Status": "REVIEW",
+                           "Evidence": "Contract archive could not be read"})
+    else:
+        checks.append({"Check": "Official Kalshi call results", "Status": "NOT CONFIGURED",
+                       "Evidence": "Persistent contract archive not configured; PostgreSQL direction ledger is separate"})
+    st.dataframe(pd.DataFrame(checks), hide_index=True)
+    st.caption(f"Last checked: {now:%Y-%m-%d %H:%M:%S} UTC. PASS indicates evidence, not prediction accuracy.")
     summaries = []
     for worker in workers:
         age = (now - worker["heartbeat_at"]).total_seconds()

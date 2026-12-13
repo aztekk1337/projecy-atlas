@@ -23,6 +23,12 @@ Use an existing always-on Docker host with sufficient resources, or create an ap
 
 Run `python -m oracle_admin check-collector` with the runtime environment to check the heartbeat. Check **Oracle → Infrastructure health** for connection state, exchange latency, database status, collector uptime, and the most recent issue and resolution. For a rollout, close all dashboards, observe advancing prediction and resolution timestamps, restart the worker and dashboard, and confirm prior ledger rows remain.
 
+### Automatic verification
+
+The System Health view refreshes its evidence checks every 30 seconds while open. A successful ledger read is not a successful collector: check committed heartbeats, recent direction forecasts and saved direction results separately. The confirmed-call checks inspect the recent persistent Kalshi archive and only count official finalized outcomes; a call pending more than 30 minutes after close is flagged for review, not guessed. A quiet market or disabled Coinbase experiment can legitimately leave checks waiting.
+
+Run `python -m oracle_admin check-verification` from the same configured worker environment for a JSON report (nonzero unless all evidence checks pass). Schedule it on an existing worker host if unattended checks are needed. The contract worker already polls official settlements roughly once a minute. The PostgreSQL direction ledger and the Kalshi contract JSONL archive are separate; setting the database URL alone does not migrate or persist Kalshi data. Maintain the archive on a persistent volume.
+
 ## Kalshi secrets
 
 1. In the authorized Kalshi account, create an API key under the account's API Keys settings. Choose a market-data-only scope if the account offers one. Keep the downloaded private key in a secure location.
