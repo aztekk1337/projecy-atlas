@@ -43,6 +43,8 @@ def terminal_summary(asset, terms, market, research, quote, reversal, now, confi
             "countdown": countdown(market.get("close"), now.timestamp()),
             "strike": float(terms.target) if terms else None,
             "probability_yes": p, "live_lean": current,
+            "forecast_time": number(research.get("source_ms")) / 1000 if number(research.get("source_ms")) is not None else None,
+            "forecast_received": number(research.get("received")),
             "forecast_reason": research.get("reason") if p is None else None,
             "quote_status": quote_status, "quote_time": source_at if live else None,
             "quote_received": received if live else None, "server_time": now.timestamp(),

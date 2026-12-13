@@ -32,3 +32,61 @@ test("official matching result settles exactly once and rejects mismatched resul
     assert.equal(run("paperSettle(other,{[result.ticker]:result})"),false);
     assert.equal(run("other.cash"),100000-186+300);
 });
+
+function setupAuto(){
+    run(`var book=freshAccount(), t=Date.now()/1000;
+      var feed={asset:"BTC",ticker:"KXBTC15M-AUTO",contract_open:new Date((t-120)*1000).toISOString(),
+        contract_close:new Date((t+600)*1000).toISOString(),strike:50000,quote_status:"Live",
+        quote_time:t-1,quote_received:t-.5,yes_ask:.60,yes_bid:.58,no_ask:.42,no_bid:.40,
+        probability_yes:.80,forecast_time:t-1,forecast_received:t-.5,
+        confirmed:{side:"YES",ticker:"KXBTC15M-AUTO",recorded_at:new Date((t-1)*1000).toISOString(),entry:.60,confidence:.80,edge:.18}};
+      var auto={enabled:true,armedAt:t-2,rules:{qty:10,tp:20,sl:20,reversal:true,time:true},reversals:new Map()};
+      var tick=(offset=0,extra={})=>autoCycle(book,{...feed,quote_time:t+offset-1,quote_received:t+offset-.5,
+        forecast_time:t+offset-1,forecast_received:t+offset-.5,...extra},auto,t+offset);`);
+}
+test("auto enters only a newly locked confirmed call and never repeats a ticker",()=>{
+    setupAuto();
+    assert.equal(run('auto.enabled=false;tick().changed'),false);
+    assert.equal(run('auto.enabled=true;tick(0,{confirmed:null}).changed'),false);
+    assert.equal(run('tick(0,{quote_time:t-8}).changed'),false);
+    assert.equal(run('tick(0,{yes_ask:.65}).changed'),false);
+    assert.equal(run('tick(0,{confirmed:{...feed.confirmed,confidence:.63}}).changed'),false);
+    assert.equal(run('auto.armedAt=t;tick().changed'),false);
+    assert.equal(run('auto.armedAt=t-2;tick().changed'),true);
+    assert.equal(run('book.trades[0].mode'),"auto");
+    assert.equal(run('book.trades[0].qty'),10);
+    assert.equal(run('tick().changed'),false);
+    assert.equal(run('tick(1,{yes_bid:.80,yes_ask:.81}).changed'),true);
+    assert.equal(run('book.trades[0].exit_reason'),"take profit");
+    assert.equal(run('tick(2).changed'),false);
+    assert.equal(run('book.trades.length'),1);
+});
+test("auto exit honors fresh quotes, stop loss and time exit",()=>{
+    setupAuto();
+    assert.equal(run('tick().changed'),true);
+    assert.equal(run('tick(1,{yes_bid:.40,quote_time:t-9}).changed'),false);
+    assert.equal(run('tick(2,{yes_bid:.40}).changed'),true);
+    assert.equal(run('book.trades[0].exit_reason'),"stop loss");
+    setupAuto();
+    assert.equal(run('tick().changed'),true);
+    assert.equal(run('tick(541).changed'),true);
+    assert.equal(run('book.trades[0].exit_reason'),"60s pre-close");
+});
+test("reversal requires fresh distinct observations over five seconds",()=>{
+    setupAuto();
+    assert.equal(run('tick().changed'),true);
+    assert.equal(run('tick(1,{probability_yes:.35}).changed'),false);
+    assert.equal(run('tick(2,{probability_yes:.35,forecast_time:t}).changed'),false);
+    assert.equal(run('tick(3,{probability_yes:.35}).changed'),false);
+    assert.equal(run('tick(4,{probability_yes:.35,forecast_time:t-10}).changed'),false);
+    assert.equal(run('tick(5,{probability_yes:.35}).changed'),false);
+    assert.equal(run('tick(7,{probability_yes:.35}).changed'),false);
+    assert.equal(run('tick(10,{probability_yes:.35}).changed'),true);
+    assert.equal(run('book.trades[0].exit_reason'),"sustained forecast reversal");
+});
+test("manual trades are not closed by auto rules",()=>{
+    setupAuto();
+    assert.equal(run('paperBuy(book,feed,"YES",10,t)'),null);
+    assert.equal(run('tick(1,{yes_bid:.40}).changed'),false);
+    assert.equal(run('book.trades[0].status'),"open");
+});

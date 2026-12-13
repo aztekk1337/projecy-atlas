@@ -52,6 +52,7 @@ def call_snapshot(terms, now):
             side = row["pick"]
             return {**result, "label": "UP" if side == "YES" else "DOWN", "side": side,
                     "confidence": row["confidence"], "entry": row["entry_ask"], "edge": row["edge_estimate"],
+                    "ticker": row["ticker"], "recorded_at": utc(row["recorded_at"]).isoformat(),
                     "detail": f"Locked {utc(row['recorded_at']):%H:%M:%S} UTC · paper only"}
         if now < terms.opened + MIN_OBSERVATION:
             return {**result, "label": "OBSERVING", "detail": "First minute · no call yet"}
