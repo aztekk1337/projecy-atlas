@@ -69,21 +69,31 @@ def terminal_flow_panel(asset, quote, micro, now):
         st.caption("Heuristic observations. Liquidation-cascade and flash-crash classification are unavailable.")
 
 
-def opening_card(terms, quant, contracts):
+def opening_card(terms, quant=None, contracts=None, sql_view=None):
     from oracle_quant_adapter import LIVE_VERSION
 
     key = f"{terms.ticker}:15m:{LIVE_VERSION}"
-    with quant.forecasts.open():
-        row = quant.forecasts.entries.get(key)
+    if sql_view is not None:
+        status, data = sql_view
+        row = data["opening"] if data is not None else None
+    else:
+        with quant.forecasts.open():
+            row = quant.forecasts.entries.get(key)
     with st.expander("Original contract forecast"):
         if not row:
-            st.caption("No opening checkpoint recorded for this contract.")
+            if sql_view is not None and data is None:
+                st.caption("Syncing opening forecast…" if status == "loading" else "Opening forecast archive unavailable.")
+            else:
+                st.caption("No opening checkpoint recorded for this contract.")
             return
         p = row["probability_yes"]
         issued = utc(row["as_of"])
         st.write(f"YES **{p:.1%}** · NO **{1-p:.1%}**")
         st.caption(f"Issued {issued:%H:%M:%S UTC} · {row['model_version']}")
-        with contracts.settlements.open():
-            official = contracts.settlements.entries.get(terms.ticker)
+        if sql_view is not None:
+            official = data["settlement"]
+        else:
+            with contracts.settlements.open():
+                official = contracts.settlements.entries.get(terms.ticker)
         if official:
             st.caption(f"Official outcome · {official['result'].upper()}")

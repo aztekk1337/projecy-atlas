@@ -10,7 +10,7 @@ from oracle_contract_data import INDICES, official_terms
 from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
-from oracle_sql_archive import archive_label
+from oracle_sql_archive import SqlArchive, archive_label
 from oracle_apex_ui import apex_panel
 from oracle_factor_ui import factor_panel
 from oracle_leviathan_ui import leviathan_panel
@@ -143,13 +143,24 @@ def contract_panel(asset, kalshi_only=False):
         render_coinbase_experiment(asset, terms)
     if kalshi_only and terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
         st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers")
+    # Streamlit renders even collapsed expanders. Keep the SQL terminal's
+    # secondary tables and charts opt-in rather than re-rendering them every tick.
+    if kalshi_only and isinstance(archive_path(setting), SqlArchive):
+        if not st.toggle("Show advanced diagnostics", key="oracle_advanced_diagnostics"):
+            st.caption("Live chart and prediction continue at 1 Hz; research is recorded in the background.")
+            return
     terminal_flow_panel(asset, quote, micro, utc_now())
     leviathan_panel(asset, quote, utc_now())
     if terms and server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED") and (root := archive_path(setting)):
         from oracle_quant_ui import quant_archive
 
         try:
-            opening_card(terms, quant_archive(root), contract_archive(root))
+            if isinstance(root, SqlArchive):
+                from oracle_live_archive import live_archive
+                from oracle_quant_adapter import LIVE_VERSION
+                opening_card(terms, sql_view=live_archive(root, terms.ticker, LIVE_VERSION))
+            else:
+                opening_card(terms, quant_archive(root), contract_archive(root))
         except (OSError, ValueError):
             st.caption("Opening forecast archive unavailable.")
     render_live_details(asset, terms, quote, research, forecast_at, reversal)
@@ -195,7 +206,7 @@ def render_validated_contract(asset, terms, ticks, quote, now):
         if model is None:
             st.caption("No validated ML model for this contract horizon yet.")
             return
-        writer = None if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") else archive
+        writer = None if isinstance(root, SqlArchive) or server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") else archive
         estimate, identity = publishable(writer, terms, ticks, quote, now, model)
         if estimate is None:
             reason = ("Current official index or volume inputs are incomplete."
@@ -334,6 +345,9 @@ def render_live_details(asset, terms, quote, research, now, reversal):
     remote = setting("ATLAS_ORACLE_HISTORY_URL") and setting("ATLAS_ORACLE_HISTORY_TOKEN")
     if server_opt_in("ATLAS_ORACLE_EXTERNAL_COLLECTOR") and (root or remote):
         st.caption("Research checkpoints are recorded by the external collector.")
+        return
+    if isinstance(root, SqlArchive):
+        st.caption("PostgreSQL research checkpoints are recorded by the background collector.")
         return
     if root:
         if row:

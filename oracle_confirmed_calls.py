@@ -117,20 +117,24 @@ class ConfirmedCalls:
     def history(self, outcomes, now, limit=192):
         calls = {row["ticker"]: row for row in self.calls.values()}
         contracts = sorted(self.contracts.values(), key=lambda row: utc(row["close"]))[-limit:]
-        rows = []
-        for contract in contracts:
-            ticker = contract["ticker"]
-            call = calls.get(ticker)
-            close = utc(contract["close"])
-            final = outcomes.get(ticker)
-            result = None
-            if (final and final.get("source") == "Kalshi finalized market REST"
-                    and utc(final["close"]) == close <= utc(final["settled_at"]) <= now
-                    and final["result"] in ("yes", "no")):
-                result = final["result"].upper()
-            status = call["pick"] if call else ("WAITING" if now < close - CUTOFF else "NO TRADE")
-            correct = status == result if result and call else None
-            pnl = (int(correct) - call["entry_ask"] - call["fee_estimate"]) if correct is not None else None
-            rows.append({**contract, **(call or {}), "pick": status, "kalshi_result": result,
-                         "correct": correct, "paper_pnl": pnl})
-        return rows
+        return score_history(contracts, calls, outcomes, now)
+
+
+def score_history(contracts, calls, outcomes, now):
+    rows = []
+    for contract in sorted(contracts, key=lambda row: utc(row["close"])):
+        ticker = contract["ticker"]
+        call = calls.get(ticker)
+        close = utc(contract["close"])
+        final = outcomes.get(ticker)
+        result = None
+        if (final and final.get("source") == "Kalshi finalized market REST"
+                and utc(final["close"]) == close <= utc(final["settled_at"]) <= now
+                and final["result"] in ("yes", "no")):
+            result = final["result"].upper()
+        status = call["pick"] if call else ("WAITING" if now < close - CUTOFF else "NO TRADE")
+        correct = status == result if result and call else None
+        pnl = (int(correct) - call["entry_ask"] - call["fee_estimate"]) if correct is not None else None
+        rows.append({**contract, **(call or {}), "pick": status, "kalshi_result": result,
+                     "correct": correct, "paper_pnl": pnl})
+    return rows
