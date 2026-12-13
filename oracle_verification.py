@@ -36,3 +36,12 @@ def contract_checks(history, now):
         {"Check": "Official Kalshi call results", "Status": "REVIEW" if overdue else "PASS" if verified else "WAITING",
          "Evidence": f"{len(verified)} verified · {len(pending)} awaiting final result · {len(overdue)} pending over 30 min"},
     ]
+
+
+def kalshi_heartbeat_check(workers, now, worker_id=None):
+    active = [w for w in workers if w["worker_id"].startswith("kalshi:")
+              and (worker_id is None or w["worker_id"] == "kalshi:" + worker_id)
+              and timedelta(0) <= now - w["heartbeat_at"] < HEARTBEAT_MAX]
+    fresh = max((row["successful_assets"] for row in active), default=0)
+    return {"Check": "Kalshi collector heartbeat", "Status": "PASS" if active and fresh else "WAITING",
+            "Evidence": f"{len(active)} active worker(s) · {fresh} asset(s) with recent complete inputs"}

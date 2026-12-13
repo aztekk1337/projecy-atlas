@@ -12,7 +12,7 @@ from oracle_storage import open_ledger, settings
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "check-collector", "check-verification", "check-reference", "test-discord"))
+    parser.add_argument("action", choices=("init", "migrate-contracts", "check-collector", "check-verification", "check-reference", "test-discord"))
     parser.add_argument("--seconds", type=int, default=15, help="Reference probe duration (1–120 seconds)")
     args = parser.parse_args()
     if args.action == "check-reference":
@@ -26,12 +26,18 @@ def main():
         parser.exit(1, "Configure ATLAS_ORACLE_DATA_DIR or ATLAS_ORACLE_DATABASE_URL.\n")
     try:
         log = open_ledger(config, initialize=args.action == "init")
+        if args.action == "migrate-contracts":
+            from oracle_contract_service import archive_path
+            from oracle_sql_archive import import_local
+            print(json.dumps(import_local(archive_path())))
+            return
         if args.action == "check-verification":
-            from oracle_verification import ledger_checks, contract_checks
+            from oracle_verification import ledger_checks, contract_checks, kalshi_heartbeat_check
             from oracle_contract_service import archive_path, ContractArchive
             workers, activity = log.health()
             now = datetime.now(timezone.utc)
             checks = ledger_checks(workers, activity, now, os.environ.get("ATLAS_ORACLE_WORKER_ID"))
+            checks.append(kalshi_heartbeat_check(workers, now, os.environ.get("ATLAS_ORACLE_WORKER_ID")))
             root = archive_path()
             if root:
                 archive = ContractArchive(root)

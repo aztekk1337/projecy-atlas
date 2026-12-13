@@ -3,7 +3,8 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING
 import math
 
-from oracle_jsonl import Journal, utc, utc_now
+from oracle_sql_archive import journal
+from oracle_jsonl import utc, utc_now
 from oracle_quant_adapter import live_forecast
 
 VERSION = "atlas-confirmed-v1"
@@ -69,8 +70,8 @@ def evidence(terms, estimate, quote, now):
 
 class ConfirmedCalls:
     def __init__(self, root, clock=utc_now):
-        self.contracts = Journal(root / "confirmed-btc-contracts.jsonl")
-        self.calls = Journal(root / "confirmed-btc-calls.jsonl")
+        self.contracts = journal(root, "confirmed-btc-contracts.jsonl")
+        self.calls = journal(root, "confirmed-btc-calls.jsonl")
         self.clock = clock
         self.streak = None
 

@@ -48,7 +48,7 @@ def infrastructure_panel(asset, kalshi_only=False):
 
 @st.fragment(run_every=30)
 def verification_panel():
-    from oracle_verification import ledger_checks, contract_checks
+    from oracle_verification import ledger_checks, contract_checks, kalshi_heartbeat_check
     from oracle_contract_service import archive_path, ContractArchive
     st.subheader("Automatic verification")
     st.caption("Refreshes every 30 seconds while this view is open. Settlement checks run on the collector, not the browser.")
@@ -66,6 +66,7 @@ def verification_panel():
     st.success("Prediction storage · " + ("JSONL available" if dsn[0] == "jsonl" else "PostgreSQL reachable"))
     now = datetime.now(timezone.utc)
     checks = ledger_checks(workers, activity, now)
+    checks.append(kalshi_heartbeat_check(workers, now))
     root = archive_path(setting)
     if root:
         try:
@@ -76,13 +77,14 @@ def verification_panel():
                            "Evidence": "Contract archive could not be read"})
     else:
         checks.append({"Check": "Official Kalshi call results", "Status": "NOT CONFIGURED",
-                       "Evidence": "Persistent contract archive not configured; PostgreSQL direction ledger is separate"})
+                       "Evidence": "Persistent contract archive not configured"})
     st.dataframe(pd.DataFrame(checks), hide_index=True)
     st.caption(f"Last checked: {now:%Y-%m-%d %H:%M:%S} UTC. PASS indicates evidence, not prediction accuracy.")
     summaries = []
     for worker in workers:
         age = (now - worker["heartbeat_at"]).total_seconds()
-        summaries.append({"Collector": "Active" if age < 90 else "Heartbeat stale",
+        summaries.append({"Collector": "Kalshi" if worker["worker_id"].startswith("kalshi:") else "Direction",
+                          "Status": "Active" if 0 <= age < 90 else "Heartbeat stale",
                           "Uptime": format_uptime((worker["heartbeat_at"] - worker["started_at"]).total_seconds()),
                           "Last heartbeat UTC": worker["heartbeat_at"],
                           "Healthy assets": worker["successful_assets"]})

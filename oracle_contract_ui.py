@@ -10,6 +10,7 @@ from oracle_contract_data import INDICES, official_terms
 from oracle_contract_model import features, train
 from oracle_contract_service import ContractArchive, archive_path, publishable
 from oracle_jsonl import utc_now
+from oracle_sql_archive import archive_label
 from oracle_apex_ui import apex_panel
 from oracle_factor_ui import factor_panel
 from oracle_leviathan_ui import leviathan_panel
@@ -32,6 +33,14 @@ def metadata(asset):
 
 @st.cache_resource
 def contract_archive(path):
+    from oracle_sql_archive import SqlArchive
+    if isinstance(path, SqlArchive):
+        from oracle_prediction_ui import prediction_log
+        import psycopg
+        try:
+            prediction_log(("postgres", path.dsn))
+        except psycopg.Error:
+            raise OSError("PostgreSQL contract archive unavailable") from None
     return ContractArchive(path)
 
 
@@ -331,12 +340,12 @@ def render_live_details(asset, terms, quote, research, now, reversal):
             from oracle_quant_ui import quant_archive
             try:
                 quant_archive(root).record_estimate(terms, quote, now, research)
-                st.caption("Research checkpoint saved to configured JSONL.")
+                st.caption(f"Research checkpoint saved to {archive_label(root)}.")
                 return
             except (OSError, ValueError):
-                st.warning("Research JSONL write failed.")
+                st.warning("Durable research write failed.")
         else:
-            st.caption("JSONL records research at contract checkpoints.")
+            st.caption(f"{archive_label(root)} records research at contract checkpoints.")
             return
     st.warning("Temporary recording only. The process can lose these records when it sleeps or restarts.")
     temporary = configured_temporary_research()

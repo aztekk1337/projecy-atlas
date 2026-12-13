@@ -1,12 +1,11 @@
 """Collector-owned shadow observations. No production forecasts or orders."""
 
-from pathlib import Path
+from oracle_sql_archive import journal
 
 from oracle_contract_model import CHECKPOINTS
 from oracle_adaptive_path import path_diagnostics
 from oracle_apex import collect as apex_evidence
 from oracle_factors import factor_snapshot
-from oracle_jsonl import Journal
 from oracle_leviathan import checkpoint_snapshot
 from oracle_multi_signal import capture
 from oracle_prime import attach_prime
@@ -46,10 +45,9 @@ def research_row(terms, now, estimate, quote=None):
 
 class QuantArchive:
     def __init__(self, root):
-        root = Path(root)
-        self.forecasts = Journal(root / "quant-shadow-forecasts.jsonl")
-        self.coverage = Journal(root / "quant-shadow-coverage.jsonl")
-        self.quotes = Journal(root / "quant-book-samples.jsonl")
+        self.forecasts = journal(root, "quant-shadow-forecasts.jsonl")
+        self.coverage = journal(root, "quant-shadow-coverage.jsonl")
+        self.quotes = journal(root, "quant-book-samples.jsonl")
 
     def record(self, terms, ticks, quote, now, champion=None):
         if research_checkpoint((terms.closes - now).total_seconds()) is None:

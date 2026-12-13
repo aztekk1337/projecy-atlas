@@ -4,6 +4,7 @@ import os
 
 import psycopg
 from psycopg.rows import dict_row
+from oracle_sql_archive import SCHEMA as CONTRACT_SCHEMA
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS oracle_live_forecasts (
@@ -72,6 +73,7 @@ class ForecastLog:
             with self.connect() as db:
                 db.execute("SELECT pg_advisory_xact_lock(538195429)")
                 db.execute(SCHEMA)
+                db.execute(CONTRACT_SCHEMA)
 
     def heartbeat(self, worker_id, started_at, successful_assets):
         with self.connect() as db:
