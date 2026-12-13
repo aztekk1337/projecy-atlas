@@ -252,6 +252,60 @@ def history_snapshot(base, token, asset):
     return read_snapshot(base, token, asset)
 
 
+def render_btc_picks(rows, now, checkpoints=()):
+    from live_ui import server_opt_in
+    from oracle_btc_pick import INTERVAL, spot_history
+    from oracle_quant_adapter import LIVE_VERSION
+    from oracle_prediction_ui import coinbase_feed
+    from oracle_jsonl import utc
+
+    st.subheader("BTC five-minute lock")
+    st.caption("Experimental Oracle call · locks between 5:00 and 4:45 remaining. Totals cover up to the latest 192 observed contracts.")
+    evaluated = [row for row in rows if row["correct"] is not None]
+    correct = sum(row["correct"] for row in evaluated)
+    eligible = [row for row in rows if row["pick"] != "Waiting"]
+    called = sum(row["pick"] in ("YES", "NO") for row in eligible)
+    left, right = st.columns(2)
+    left.metric("Settled accuracy", f"{correct / len(evaluated):.1%}" if evaluated else "—")
+    right.metric("Pick coverage", f"{called}/{len(eligible)}" if eligible else "—")
+    st.caption(f"{correct} correct · {len(evaluated) - correct} incorrect · "
+               f"{called - len(evaluated)} awaiting settlement · "
+               f"{sum(row['pick'] == 'ABSTAIN' for row in eligible)} abstained · "
+               f"{sum(row['pick'] == 'Missed lock' for row in eligible)} missed")
+    if not rows:
+        st.info("No durable BTC lock records are available yet.")
+    spot = {}
+    if server_opt_in("ATLAS_COINBASE_AUTHORIZED"):
+        if st.toggle("Show Coinbase BTC up/down history"):
+            spot = spot_history(coinbase_feed().snapshot("BTC").candles, now)
+            st.caption("BTC move uses Coinbase BTC-USD opening and closing prices over the same UTC quarter-hour.")
+            if not spot:
+                st.info("No complete Coinbase intervals are available.")
+    else:
+        st.caption("BTC up/down history requires the authorized Coinbase candle feed.")
+    benchmark = {(row["ticker"], row["checkpoint"]): row["probability_yes"]
+                 for row in checkpoints if row.get("model_version") == LIVE_VERSION
+                 and row.get("checkpoint") in (10, 1)}
+    table = [{
+        "UTC open": utc(row["open"]), "UTC close": utc(row["close"]), "Contract": row["ticker"],
+        "Oracle lock": row["pick"], "YES probability": row["probability_yes"],
+        "Kalshi result": row["kalshi_result"] or "—", "BTC move": spot.get(utc(row["close"]), "—"),
+        "Score": "Correct" if row["correct"] is True else "Incorrect" if row["correct"] is False else "—",
+        "10m YES": benchmark.get((row["ticker"], 10)), "1m YES": benchmark.get((row["ticker"], 1)),
+        "Locked at": row["recorded_at"], "Official target": row["target"], "Pick ID": row["id"],
+        "Model": row["model_version"], "Reason": row["reason"],
+    } for row in rows]
+    known_closes = {row["UTC close"] for row in table}
+    table.extend({"UTC open": close - INTERVAL, "UTC close": close, "BTC move": direction}
+                 for close, direction in spot.items() if close not in known_closes)
+    if table:
+        frame = pd.DataFrame(table).sort_values("UTC close", ascending=False)
+        config = {key: st.column_config.NumberColumn(format="percent")
+                  for key in ("YES probability", "10m YES", "1m YES") if key in frame}
+        st.dataframe(frame, hide_index=True, column_config=config)
+        st.download_button("Download BTC history CSV", frame.to_csv(index=False), "atlas-btc-history.csv", "text/csv")
+
+
 def kalshi_performance(asset, now, view=None):
     from live_ui import server_opt_in
     from market_dashboard import setting
@@ -263,6 +317,7 @@ def kalshi_performance(asset, now, view=None):
     group = st.radio("Kalshi prediction records", ["Experimental math", "Validated ML"], horizontal=True)
     experimental = group == "Experimental math"
     records, outcomes, bounded, attempts = [], {}, False, []
+    btc_rows, btc_checkpoints = [], []
     root = archive_path(setting)
     base, token = setting("ATLAS_ORACLE_HISTORY_URL"), setting("ATLAS_ORACLE_HISTORY_TOKEN")
     if root:
@@ -270,6 +325,9 @@ def kalshi_performance(asset, now, view=None):
             archive = contract_archive(root)
             journal = quant_archive(root).forecasts if experimental else archive.forecasts
             records, outcomes = journal.values(), archive.settled()
+            if asset == "BTC":
+                btc_rows = archive.btc_picks.history(outcomes, now)
+                btc_checkpoints = records if experimental else quant_archive(root).forecasts.values()
             if experimental and view != "Prediction History":
                 attempts = [row for row in quant_archive(root).coverage.values() if row["asset"] == asset]
         except (ValueError, OSError):
@@ -277,6 +335,9 @@ def kalshi_performance(asset, now, view=None):
     elif base and token:
         try:
             data = history_snapshot(base, token, asset)
+            btc_rows = data.get("btc_picks", [])
+            if asset == "BTC":
+                btc_checkpoints = data["models"]["research"]["rows"]
             sample = data["models"]["research" if experimental else "validated"]
             records, outcomes = sample["rows"], sample["outcomes"]
             bounded = True
@@ -296,6 +357,8 @@ def kalshi_performance(asset, now, view=None):
             indexed.update({row["id"]: row for row in records})
             records = list(indexed.values())
             outcomes = {**settled, **outcomes}
+    if asset == "BTC":
+        render_btc_picks(btc_rows, now, btc_checkpoints)
     frame = contract_rows_frame(records, outcomes, asset, now, experimental=experimental)
     if experimental and not frame.empty:
         versions = frame.model_version.drop_duplicates().iloc[::-1].tolist()

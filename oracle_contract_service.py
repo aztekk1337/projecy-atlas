@@ -8,6 +8,7 @@ import time
 from urllib.error import HTTPError
 
 from market_streams import decimal, retry_after
+from oracle_btc_pick import BtcPicks, in_lock_window
 from oracle_contract_data import official_terms, settlement
 from oracle_contract_model import CHECKPOINTS, checkpoint, features, train
 from oracle_feed import ASSETS
@@ -33,6 +34,7 @@ class ContractArchive:
         self.forecasts = Journal(root / "kalshi-forecasts.jsonl")
         self.experiments = Journal(root / "kalshi-coinbase-research.jsonl")
         self.resolve_offset = 0
+        self.btc_picks = BtcPicks(root)
 
     def inputs(self, terms, now, fields):
         key = f"{terms.ticker}:{int(fields[0] // 10)}"
@@ -51,7 +53,7 @@ class ContractArchive:
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in (*shadow, *self.experiments.values(), *self.samples.values()):
+        for row in (*self.btc_picks.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -143,7 +145,8 @@ class ContractWorker:
                 continue
             seconds = (terms.closes - now).total_seconds()
             bucket = terms.ticker, int(seconds // 10)
-            if self.last_sample.get(asset) == bucket and not self.quant and not self.proxy_feed and not self.reversal:
+            if (self.last_sample.get(asset) == bucket and not self.quant
+                    and not self.proxy_feed and not self.reversal):
                 continue
             ticks = (self.benchmark.view(terms.index, now) if self.benchmark is not None
                      else self.market.reference_ticks(terms.index, now))
@@ -208,6 +211,21 @@ class ContractWorker:
                 except (OSError, ValueError, TypeError, KeyError) as error:
                     print(f"Atlas Quant capture {asset}: {type(error).__name__}", flush=True)
 
+    def run_btc_picks(self):
+        """Keep the lock window independent of settlement requests and model training."""
+        while True:
+            try:
+                now = utc_now()
+                quote = self.market.view("BTC", now.timestamp())
+                terms = official_terms("BTC", quote.get("contract"))
+                if terms:
+                    ticks = (self.market.reference_ticks(terms.index, now)
+                             if in_lock_window(terms.closes, now) else ())
+                    self.archive.btc_picks.observe(terms, ticks, now)
+            except (OSError, ValueError, TypeError, KeyError) as error:
+                print(f"Oracle BTC lock: {type(error).__name__}", flush=True)
+            time.sleep(1)
+
     def run(self):
         while True:
             try:
@@ -240,4 +258,6 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
     from atlas_worker import supervise_worker
 
     supervise_worker("oracle-contract-worker", worker.run)
+    if quant:
+        supervise_worker("oracle-btc-picks", worker.run_btc_picks)
     return worker
