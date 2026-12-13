@@ -19,7 +19,7 @@ function paperFresh(info, side, kind, now=Date.now()/1000) {
     return Number.isFinite(p) && p > 0 && p < 1 ? p : null;
 }
 
-function paperBuy(account, info, side, qty, now=Date.now()/1000) {
+function paperBuy(account, info, side, qty, now=Date.now()/1000, mode="manual", rules=null) {
     if (!["YES","NO"].includes(side)) return "Invalid side.";
     if (!Number.isFinite(info?.strike) || !Number.isFinite(Date.parse(info?.contract_open))) return "Verified contract terms unavailable.";
     const ask = paperFresh(info, side, "ask", now);
@@ -35,18 +35,20 @@ function paperBuy(account, info, side, qty, now=Date.now()/1000) {
         side, qty, entry:ask, entry_fee:paperFee(ask,qty), cost, at:new Date(now*1000).toISOString(),
         quote_at:new Date(info.quote_time*1000).toISOString(), probability_yes:info.probability_yes,
         oracle_call:info.confirmed?.side || info.confirmed?.label || "WAITING", model_lean:info.live_lean,
+        mode, auto_rules:mode==="auto"?{...rules}:null, oracle_locked_at:info.confirmed?.recorded_at||null,
+        oracle_locked_confidence:info.confirmed?.confidence??null, oracle_locked_edge:info.confirmed?.edge??null,
         status:"open"});
     account.cash -= cost;
     return null;
 }
 
-function paperSell(account, trade, info, now=Date.now()/1000) {
+function paperSell(account, trade, info, now=Date.now()/1000, reason="manual") {
     if (!trade || trade.status !== "open" || info?.ticker !== trade.ticker) return "Only an active matching contract can be sold.";
     const bid = paperFresh(info, trade.side, "bid", now);
     if (bid === null) return "Live bid unavailable or stale.";
     const proceeds = paperProceeds(bid, trade.qty);
     if (proceeds < 0 && account.cash < -proceeds) return "Insufficient simulated cash for estimated exit fee.";
-    trade.status="sold"; trade.exit=bid; trade.exit_fee=paperFee(bid,trade.qty);
+    trade.status="sold"; trade.exit_reason=reason; trade.exit=bid; trade.exit_fee=paperFee(bid,trade.qty);
     trade.pnl=proceeds-trade.cost; trade.exit_at=new Date(now*1000).toISOString();
     account.cash+=proceeds;
     return null;
@@ -63,7 +65,7 @@ function paperSettle(account, results) {
             !["yes","no"].includes(result.result) || !Number.isFinite(Date.parse(result.settled_at)) ||
             Date.parse(result.settled_at) < Date.parse(trade.close) || Date.parse(trade.close) > Date.now()) continue;
         const payout=trade.side.toLowerCase()===result.result ? 100*trade.qty : 0;
-        trade.status="settled"; trade.result=result.result.toUpperCase(); trade.exit=payout?1:0;
+        trade.status="settled"; trade.exit_reason="official settlement"; trade.result=result.result.toUpperCase(); trade.exit=payout?1:0;
         trade.exit_fee=0; trade.exit_at=result.settled_at; trade.pnl=payout-trade.cost;
         account.cash+=payout; changed=true;
     }
@@ -96,9 +98,9 @@ function savePaper(state) {
 
 function paperExport(account) {
     const fields=["ticker","asset","side","qty","at","quote_at","entry","entry_fee","cost","probability_yes","oracle_call",
-        "model_lean","status","exit_at","exit","exit_fee","result","pnl"];
+        "model_lean","mode","oracle_locked_at","oracle_locked_confidence","oracle_locked_edge","auto_rules","status","exit_reason","exit_at","exit","exit_fee","result","pnl"];
     const csv = [fields.join(","),...account.trades.map(row=>fields.map(key=> {
-        const value=String(row[key]??"");
+        const value=key==="auto_rules"&&row[key]?JSON.stringify(row[key]):String(row[key]??"");
         // Also guard against spreadsheet formula interpretation.
         return '"'+(/^[=+@]/.test(value)||(/^-/ .test(value)&&!Number.isFinite(Number(value)))?"'":"")+value.replaceAll('"','""')+'"';
     }).join(","))].join("\n");
@@ -141,12 +143,13 @@ function paperRender(state) {
     for (const trade of open) {
         const row=document.createElement("div");row.className="paper-row";
         const detail=document.createElement("div"), title=document.createElement("strong"), meta=document.createElement("small");
-        title.textContent=trade.asset+" "+trade.side+" × "+trade.qty+" @ "+paperCents(trade.entry);
+        title.textContent=(trade.mode==="auto"?"AUTO · ":"")+trade.asset+" "+trade.side+" × "+trade.qty+" @ "+paperCents(trade.entry);
         meta.textContent=trade.ticker;
         detail.append(title,meta);
         const btn=document.createElement("button");
         const ended=Date.parse(trade.close)<=Date.now();
         const bid=info?.ticker===trade.ticker?paperFresh(info,trade.side,"bid"):null;
+        if(bid!==null){const net=paperProceeds(bid,trade.qty)-trade.cost;meta.textContent+=" · Est. net "+paperMoney(net)+" ("+(net/trade.cost*100).toFixed(1)+"%)";}
         btn.textContent=ended?"Pending result":bid===null?"Sell unavailable":"Sell "+paperCents(bid);
         btn.disabled=ended||bid===null;
         btn.onclick=()=>{if(state.persistent)readPaper(state);const current=state.account.trades.find(x=>x.id===trade.id);
@@ -158,14 +161,105 @@ function paperRender(state) {
     for(const trade of closed.slice(-6).reverse()) {
         const row=document.createElement("div");row.className="paper-row";
         const detail=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small"),amount=document.createElement("strong");
-        title.textContent=trade.asset+" "+trade.side+" × "+trade.qty;
-        meta.textContent=(trade.status==="settled"?"Official "+trade.result:"Paper sell")+" · Oracle "+trade.oracle_call;
+        title.textContent=(trade.mode==="auto"?"AUTO · ":"")+trade.asset+" "+trade.side+" × "+trade.qty;
+        meta.textContent=(trade.status==="settled"?"Official "+trade.result:trade.exit_reason||"Paper sell")+" · Oracle "+trade.oracle_call;
         detail.append(title,meta);amount.className=trade.pnl>=0?"positive":"negative";amount.textContent=paperMoney(trade.pnl);
         row.append(detail,amount);history.append(row);
     }
 }
 
 function message(state,text) { state.panel.querySelector(".paper-message").textContent=text; }
+
+
+// Paper-only rules. All thresholds are experimental, not a validated trading strategy.
+function autoEntry(account, info, auto, now) {
+    const call=info?.confirmed;
+    if(info?.asset!=="BTC")return "Switch to BTC to follow confirmed calls.";
+    if(!call||!["YES","NO"].includes(call.side)||call.ticker!==info.ticker)return "Waiting for a new confirmed call.";
+    const lockedAt=Date.parse(call.recorded_at)/1000;
+    if(!Number.isFinite(lockedAt)||lockedAt<auto.armedAt||lockedAt>now||now-lockedAt>30)
+        return "Call is older than this auto session or entry window.";
+    if(Date.parse(info.contract_close)/1000-now<300)return "Entry window closed.";
+    if(account.trades.some(t=>t.ticker===info.ticker))return "Already traded this contract.";
+    const ask=paperFresh(info,call.side,"ask",now);
+    const bid=paperFresh(info,call.side,"bid",now);
+    if(ask===null||bid===null||ask<bid||ask-bid>.10+1e-9)return "Waiting for a fresh, narrow quote.";
+    if(!Number.isFinite(call.entry)||ask>call.entry+.02+1e-9)return "Skipped: ask above locked price tolerance.";
+    if(!Number.isFinite(call.confidence)||call.confidence<.65||call.confidence>1||
+       call.confidence-paperCost(ask,auto.rules.qty)/(100*auto.rules.qty)<.03-1e-9)
+        return "Skipped: estimated edge insufficient after fees.";
+    const error=paperBuy(account,info,call.side,auto.rules.qty,now,"auto",auto.rules);
+    return error||null;
+}
+
+function autoExit(trade, info, auto, now) {
+    if(trade.mode!=="auto"||trade.status!=="open"||trade.ticker!==info?.ticker||!trade.auto_rules)return null;
+    const rules=trade.auto_rules, bid=paperFresh(info,trade.side,"bid",now);
+    if(bid===null){auto.reversals.delete(trade.id);return null;}
+    const gain=(paperProceeds(bid,trade.qty)-trade.cost)/trade.cost;
+    if(gain>=rules.tp/100)return "take profit";
+    if(gain<=-rules.sl/100)return "stop loss";
+    if(rules.time&&Date.parse(trade.close)/1000-now<=60)return "60s pre-close";
+    const p=info.probability_yes, at=info.forecast_time, received=info.forecast_received;
+    const against=Number.isFinite(p)&&p>=0&&p<=1&&(trade.side==="YES"?p:1-p)<=.40;
+    if(!rules.reversal||!against||!Number.isFinite(at)||!Number.isFinite(received)||
+       !(now-3<=at&&at<=received&&received<=now)){auto.reversals.delete(trade.id);return null;}
+    const previous=auto.reversals.get(trade.id);
+    if(!previous||at<previous.last||at-previous.last>3){auto.reversals.set(trade.id,{first:at,last:at,count:1});return null;}
+    if(at>previous.last){previous.last=at;previous.count++;}
+    if(previous.last-previous.first>=5&&previous.count>=3)return "sustained forecast reversal";
+    return null;
+}
+
+function autoCycle(account, info, auto, now=Date.now()/1000) {
+    if(!auto.enabled)return {changed:false,status:"OFF"};
+    let changed=false, status="";
+    for(const trade of account.trades){
+        const reason=autoExit(trade,info,auto,now);
+        if(reason){
+            const error=paperSell(account,trade,info,now,reason);
+            if(!error){changed=true;status="Auto exit · "+reason;auto.reversals.delete(trade.id);}
+            else status=error;
+        }
+    }
+    const entry=autoEntry(account,info,auto,now);
+    if(entry===null){changed=true;status="Auto entry · "+info.confirmed.side+" × "+auto.rules.qty;}
+    return {changed,status:status||entry};
+}
+
+function autoUi(state) {
+    const button=state.panel.querySelector(".paper-auto-toggle"), fab=state.panel.parentElement.querySelector(".paper-fab");
+    button.textContent=state.auto.enabled?"Stop auto":"Start auto";
+    button.setAttribute("aria-pressed",String(state.auto.enabled));
+    fab.dataset.auto=String(state.auto.enabled);
+    fab.querySelector('[data-paper="launcher"]').textContent=state.auto.enabled?"Auto ON":"Paper";
+    for(const input of state.panel.querySelectorAll(".paper-auto input"))input.disabled=state.auto.enabled;
+    const label=state.panel.querySelector('[data-paper="auto-status"]');
+    label.textContent=state.auto.status;label.classList.toggle("armed",state.auto.enabled);
+}
+
+function disarmAuto(state, reason) {
+    state.auto.enabled=false;state.auto.status=reason;state.auto.reversals.clear();autoUi(state);
+}
+
+function autoTick(state) {
+    if(!state.auto.enabled||state.autoBusy)return;
+    if(document.hidden){disarmAuto(state,"OFF · Tab hidden. Re-enable when ready.");return;}
+    if(state.component.data.summary?.asset!=="BTC"){disarmAuto(state,"OFF · Return to BTC to re-enable.");return;}
+    if(!state.persistent||!navigator.locks?.request){disarmAuto(state,"OFF · Persistent browser storage and locking required.");return;}
+    state.autoBusy=true;
+    navigator.locks.request("atlas-paper-auto", {ifAvailable:true}, lock=>{
+        if(!lock||!state.auto.enabled||document.hidden)return;
+        readPaper(state);
+        if(!state.persistent){disarmAuto(state,"OFF · Browser storage unavailable.");return;}
+        const update=autoCycle(state.account,state.component.data.summary,state.auto);
+        if(update.changed){savePaper(state);message(state,update.status);}
+        if(!state.persistent){disarmAuto(state,"OFF · Unable to save paper account.");return;}
+        state.auto.status=update.status;
+        autoUi(state);
+        if(update.changed&&!state.panel.hidden)paperRender(state);
+    }).catch(()=>disarmAuto(state,"OFF · Auto execution unavailable.")).finally(()=>{state.autoBusy=false;});
+}
 
 function renderPaper(shell, component) {
     const root=shell.querySelector(".atlas-paper");
@@ -175,7 +269,8 @@ function renderPaper(shell, component) {
     let state=paperStates.get(root);
     if(!state) {
         const panel=root.querySelector(".paper-pop"), fab=root.querySelector(".paper-fab");
-        state={panel,component,persistent:true,account:null,pendingKey:null,resetAt:0};
+        state={panel,component,persistent:true,account:null,pendingKey:null,resetAt:0,autoBusy:false,
+            auto:{enabled:false,armedAt:0,rules:null,reversals:new Map(),status:"OFF · Enable while the chart is open."}};
         readPaper(state);
         paperStates.set(root,state);
         const toggle=open=>{panel.hidden=!open;fab.setAttribute("aria-expanded",String(open));if(open)paperRender(state);};
@@ -188,10 +283,27 @@ function renderPaper(shell, component) {
             const error=paperBuy(state.account,state.component.data.summary,button.dataset.buy,qty);
             message(state,error||"Simulated position opened.");if(!error)savePaper(state);paperRender(state);
         };
+        panel.querySelector(".paper-auto-toggle").onclick=()=>{
+            if(state.auto.enabled){disarmAuto(state,"OFF · Open trades may be sold manually or settle.");return;}
+            if(state.component.data.summary?.asset!=="BTC"){disarmAuto(state,"OFF · Auto paper is available on BTC.");return;}
+            if(!state.persistent||!navigator.locks?.request||document.hidden){disarmAuto(state,"OFF · Visible tab, persistent storage and browser locking required.");return;}
+            const value=cls=>Number(panel.querySelector(cls).value);
+            const qty=value(".paper-auto-qty"),tp=value(".paper-auto-tp"),sl=value(".paper-auto-sl");
+            if(!Number.isInteger(qty)||qty<1||qty>100||!Number.isFinite(tp)||tp<1||tp>500||
+               !Number.isFinite(sl)||sl<1||sl>100){message(state,"Check auto quantity and profit/loss percentages.");return;}
+            state.auto={enabled:true,armedAt:Date.now()/1000,rules:{qty,tp,sl,
+                reversal:panel.querySelector(".paper-auto-reversal").checked,
+                time:panel.querySelector(".paper-auto-time").checked},reversals:new Map(),status:"ARMED · Waiting for a new confirmed BTC call."};
+            autoUi(state);message(state,"Auto paper armed. No real orders.");
+        };
+        document.addEventListener("visibilitychange",function onVisibility(){
+            if(!root.isConnected){document.removeEventListener("visibilitychange",onVisibility);return;}
+            if(document.hidden&&state.auto.enabled)disarmAuto(state,"OFF · Tab hidden. Re-enable when ready.");
+        });
         panel.querySelector(".paper-export").onclick=()=>paperExport(state.account);
         panel.querySelector(".paper-reset").onclick=()=>{
             if(Date.now()-state.resetAt>5000){state.resetAt=Date.now();message(state,"Tap Reset again within 5 seconds to clear this browser’s paper history.");return;}
-            state.account=freshAccount();state.resetAt=0;savePaper(state);message(state,"Paper account reset.");paperRender(state);
+            disarmAuto(state,"OFF · Account reset.");state.account=freshAccount();state.resetAt=0;savePaper(state);message(state,"Paper account reset.");paperRender(state);
         };
     }
     state.component=component;
@@ -201,5 +313,6 @@ function renderPaper(shell, component) {
         .map(t=>t.ticker))].sort().slice(0,16);
     const key=JSON.stringify(pending);
     if(key!==state.pendingKey){state.pendingKey=key;if(pending.length||key!=="[]"||state.sentPending)component.setStateValue("paper_pending",pending);state.sentPending=Boolean(pending.length);}
+    autoTick(state);
     if(!state.panel.hidden)paperRender(state);
 }

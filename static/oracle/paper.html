@@ -1,5 +1,5 @@
 <div class="atlas-paper" hidden>
-  <button class="paper-fab" type="button" aria-label="Open paper trading" aria-expanded="false">▥ <span>Paper</span></button>
+  <button class="paper-fab" type="button" aria-label="Open paper trading" aria-expanded="false">▥ <span data-paper="launcher">Paper</span></button>
   <section class="paper-pop" aria-label="Paper trading simulator" hidden>
     <div class="paper-head"><div><strong>Paper trading</strong><small>SIMULATION ONLY</small></div><button class="paper-close" type="button" aria-label="Close paper trading">×</button></div>
     <div class="paper-balance"><div><small>Cash</small><strong data-paper="cash">$1,000.00</strong></div><div><small>Realized P&amp;L</small><strong data-paper="pnl">$0.00</strong></div></div>
@@ -7,6 +7,17 @@
     <label class="paper-qty">Contracts <input type="number" min="1" max="100" step="1" value="1" inputmode="numeric" aria-label="Paper contract quantity"></label>
     <div class="paper-orders"><button class="paper-yes" type="button" data-buy="YES">BUY YES <b data-paper="yes">—</b></button><button class="paper-no" type="button" data-buy="NO">BUY NO <b data-paper="no">—</b></button></div>
     <small data-paper="cost">Choose quantity · simulated ask + estimated fee</small>
+    <div class="paper-auto">
+      <div class="paper-auto-head"><div><strong>Auto Paper</strong><small>Confirmed BTC calls only</small></div><button type="button" class="paper-auto-toggle" aria-pressed="false">Start auto</button></div>
+      <div class="paper-auto-grid">
+        <label>Auto quantity<input class="paper-auto-qty" type="number" min="1" max="100" step="1" value="10" inputmode="numeric" aria-label="Auto contract quantity"></label>
+        <label>Take profit %<input class="paper-auto-tp" type="number" min="1" max="500" step="1" value="20" inputmode="decimal" aria-label="Auto take profit percent"></label>
+        <label>Stop loss %<input class="paper-auto-sl" type="number" min="1" max="100" step="1" value="20" inputmode="decimal" aria-label="Auto stop loss percent"></label>
+      </div>
+      <label class="paper-auto-exit"><input type="checkbox" class="paper-auto-reversal" checked> Exit on sustained forecast reversal</label>
+      <label class="paper-auto-exit"><input type="checkbox" class="paper-auto-time" checked> Exit at 60s remaining</label>
+      <small data-paper="auto-status">OFF · Enable while the chart is open.</small>
+    </div>
     <div class="paper-message" role="status" aria-live="polite"></div>
     <div class="paper-position-head"><strong>Open positions</strong><span data-paper="count">0</span></div>
     <div class="paper-positions"></div>
