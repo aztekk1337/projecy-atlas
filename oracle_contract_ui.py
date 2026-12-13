@@ -50,7 +50,8 @@ def contract_panel(asset, kalshi_only=False):
                        if timestamp(row["open"]) <= now < timestamp(row["close"])), None)
         if market:
             quote = {**market, "status": "REST snapshot"}
-    st.markdown("#### Kalshi contract forecast")
+    if not kalshi_only:
+        st.markdown("#### Kalshi contract forecast")
     if not market or not timestamp(market.get("close")) or now >= timestamp(market["close"]):
         st.info("Active contract unavailable. Waiting for synchronized Kalshi metadata.")
         if quote.get("error"):
@@ -74,29 +75,38 @@ def contract_panel(asset, kalshi_only=False):
         diagnostics = stream.reference_diagnostics(terms.index, utc_now())
         if diagnostics:
             reference_status = diagnostics[0]["Status"]
-    if asset == "BTC":
+    if asset == "BTC" and not kalshi_only:
         from oracle_confirmed_ui import live_call_panel
 
         live_call_panel(terms, now, ticks)
-    with st.container(key="oracle_forecast_summary"):
-        research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
+    if kalshi_only:
+        from oracle_confirmed_ui import call_snapshot
+        from oracle_terminal_summary import terminal_summary
+
+        research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None, display=False)
         reversal = update_reversal(terms, research, forecast_at)
-        reversal_summary(reversal, forecast_at)
-    with st.container(key="oracle_contract_summary"):
-        first, second = st.columns(2)
-        first.metric("Time left", countdown(market["close"], now.timestamp()))
-        second.metric("Price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
-        if ticks:
-            index = ticks[-1]["price"]
+        confirmed = call_snapshot(terms, forecast_at) if asset == "BTC" else None
+        summary = terminal_summary(asset, terms, market, research, quote, reversal, forecast_at, confirmed)
+    else:
+        with st.container(key="oracle_forecast_summary"):
+            research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
+            reversal = update_reversal(terms, research, forecast_at)
+            reversal_summary(reversal, forecast_at)
+        with st.container(key="oracle_contract_summary"):
             first, second = st.columns(2)
-            first.metric("CF Benchmarks index", f"${index:,.{terms.precision}f}")
-            second.metric("Distance to target", f"{index - float(terms.target):+,.{terms.precision}f} USD")
-        st.caption(f"Kalshi quotes · {quote.get('status', 'Unavailable')} · bid / ask")
-        yes, no = st.columns(2)
-        for column, side in ((yes, "yes"), (no, "no")):
-            values = [quote.get(f"{side}_{field}") for field in ("bid", "ask")]
-            shown = " / ".join("—" if value is None else f"{100 * value:.1f}¢" for value in values)
-            column.caption(f"**{side.upper()}** {shown}")
+            first.metric("Time left", countdown(market["close"], now.timestamp()))
+            second.metric("Price to beat", f"${terms.target:,.{terms.precision}f}" if terms else "Unavailable")
+            if ticks:
+                index = ticks[-1]["price"]
+                first, second = st.columns(2)
+                first.metric("CF Benchmarks index", f"${index:,.{terms.precision}f}")
+                second.metric("Distance to target", f"{index - float(terms.target):+,.{terms.precision}f} USD")
+            st.caption(f"Kalshi quotes · {quote.get('status', 'Unavailable')} · bid / ask")
+            yes, no = st.columns(2)
+            for column, side in ((yes, "yes"), (no, "no")):
+                values = [quote.get(f"{side}_{field}") for field in ("bid", "ask")]
+                shown = " / ".join("—" if value is None else f"{100 * value:.1f}¢" for value in values)
+                column.caption(f"**{side.upper()}** {shown}")
     marker_state = None
     if terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
         at = utc_now().timestamp()
@@ -105,15 +115,25 @@ def contract_panel(asset, kalshi_only=False):
         prior = history.get("state") if history.get("ticker") == terms.ticker else None
         current = update_markers(prior, quote.get("leviathan"), at)
         st.session_state[key] = {"ticker": terms.ticker, "state": current}
-        if st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers"):
+        if kalshi_only:
+            if st.session_state.get("oracle_show_volume_markers", False):
+                marker_state = current
+        elif st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers"):
             marker_state = current
-    if ticks:
+    if kalshi_only:
+        if terms:
+            benchmark_chart(terms, ticks, marker_state, summary=summary, now=forecast_at)
+        else:
+            st.warning("Verified contract terms unavailable. No official chart or prediction can be shown.")
+    elif ticks:
         if marker_state is None:
             benchmark_chart(terms, ticks)
         else:
             benchmark_chart(terms, ticks, marker_state)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
+    if kalshi_only and terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
+        st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers")
     terminal_flow_panel(asset, quote, micro, utc_now())
     leviathan_panel(asset, quote, utc_now())
     if terms and server_opt_in("ATLAS_QUANT_SHADOW_AUTHORIZED") and (root := archive_path(setting)):
@@ -205,7 +225,7 @@ def configured_temporary_research():
         return temporary_research(None)
 
 
-def render_live_math(terms, ticks, quote, reference_status=None):
+def render_live_math(terms, ticks, quote, reference_status=None, display=True):
     now = utc_now()
     research = live_forecast(terms, ticks, now)
     if terms:
@@ -213,6 +233,8 @@ def render_live_math(terms, ticks, quote, reference_status=None):
         attach_prime(terms, ticks, quote, research, now)
         if quote.get("microflow"):
             research["microflow"] = quote["microflow"]
+    if not display:
+        return research, now
     gaussian = research.get("probability_yes")
     outcome = settlement_call(gaussian)
     if outcome == "NEUTRAL":
