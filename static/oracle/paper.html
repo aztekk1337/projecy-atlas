@@ -1,0 +1,18 @@
+<div class="atlas-paper" hidden>
+  <button class="paper-fab" type="button" aria-label="Open paper trading" aria-expanded="false">▥ <span>Paper</span></button>
+  <section class="paper-pop" aria-label="Paper trading simulator" hidden>
+    <div class="paper-head"><div><strong>Paper trading</strong><small>SIMULATION ONLY</small></div><button class="paper-close" type="button" aria-label="Close paper trading">×</button></div>
+    <div class="paper-balance"><div><small>Cash</small><strong data-paper="cash">$1,000.00</strong></div><div><small>Realized P&amp;L</small><strong data-paper="pnl">$0.00</strong></div></div>
+    <div class="paper-market"><span data-paper="market">Waiting for market</span><span data-paper="call">—</span></div>
+    <label class="paper-qty">Contracts <input type="number" min="1" max="100" step="1" value="1" inputmode="numeric" aria-label="Paper contract quantity"></label>
+    <div class="paper-orders"><button class="paper-yes" type="button" data-buy="YES">BUY YES <b data-paper="yes">—</b></button><button class="paper-no" type="button" data-buy="NO">BUY NO <b data-paper="no">—</b></button></div>
+    <small data-paper="cost">Choose quantity · simulated ask + estimated fee</small>
+    <div class="paper-message" role="status" aria-live="polite"></div>
+    <div class="paper-position-head"><strong>Open positions</strong><span data-paper="count">0</span></div>
+    <div class="paper-positions"></div>
+    <div class="paper-position-head"><strong>Recent results</strong><span data-paper="wins">—</span></div>
+    <div class="paper-history"></div>
+    <div class="paper-foot"><span data-paper="storage">Saved in this browser</span><button class="paper-export" type="button">Export CSV</button><button class="paper-reset" type="button">Reset</button></div>
+    <small class="paper-note">Modeled fills at displayed ask/bid, not actual executions or liquidity. Results use official finalized Kalshi settlements; no real funds.</small>
+  </section>
+</div>

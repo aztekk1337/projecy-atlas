@@ -9,6 +9,9 @@ from oracle_leviathan_overlay import markers_for_bars
 
 # A static, repository-owned module. Market data is serialized separately by Streamlit.
 JAVASCRIPT = Path(__file__).resolve().parent / "static" / "oracle" / "terminal.js"
+PAPER_JS = JAVASCRIPT.with_name("paper.js")
+PAPER_HTML = JAVASCRIPT.with_name("paper.html")
+PAPER_CSS = JAVASCRIPT.with_name("paper.css")
 chart_component = st.components.v2.component(
     "atlas_live_chart",
     html="""<section class="oracle-terminal-shell" aria-label="Oracle market chart">
@@ -64,7 +67,7 @@ chart_component = st.components.v2.component(
     <div class="oracle-terminal-footer"><span class="oracle-terminal-latency"></span>
       <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer">
       TradingView Lightweight Charts™ · © 2025 TradingView, Inc.</a></div>
-    </section>""",
+    """ + PAPER_HTML.read_text() + "</section>",
     css="""* { box-sizing: border-box; }
     .oracle-terminal-shell { position: relative; z-index: 41; isolation: isolate; width: 100%; min-width: 0;
         display: flex; flex-direction: column; padding: 12px; gap: 8px; border: 1px solid #4c2838;
@@ -139,8 +142,8 @@ chart_component = st.components.v2.component(
       .is-contract .oracle-terminal-chart { height: clamp(215px, 32vh, 280px); }
       .is-contract.is-expanded .oracle-terminal-chart { height: auto; }
     }
-    """,
-    js=JAVASCRIPT.read_text() + "\nexport default function(component) { void renderTerminal(component); }",
+    """ + PAPER_CSS.read_text(),
+    js=PAPER_JS.read_text() + "\n" + JAVASCRIPT.read_text() + "\nexport default function(component) { void renderTerminal(component); }",
 )
 
 
@@ -161,13 +164,17 @@ def benchmark_chart(terms, ticks, marker_state=None, summary=None, now=None):
         bars[when] = {"time": when, "open": price, "high": price, "low": price, "close": price}
     last = ticks[-1] if ticks else None
     fresh = bool(last) and (now is None or now.timestamp() - 3 <= last["source_ms"] / 1000 <= last["received"] <= now.timestamp())
-    chart_component(key="oracle_kalshi_index_chart", data={
+    from oracle_paper_settlement import CACHE
+    state = st.session_state.get("oracle_kalshi_index_chart", {})
+    pending = state.get("paper_pending", []) if hasattr(state, "get") else []
+    results = CACHE.poll(pending) if summary is not None else {}
+    chart_component(key="oracle_kalshi_index_chart", on_paper_pending_change=lambda: None, data={
         "asset": terms.index, "range": 180, "bars": sorted(bars.values(), key=lambda bar: bar["time"]),
         "chart_type": "index", "precision": terms.precision, "seconds_visible": True,
         "markers": markers_for_bars(marker_state, bars) if marker_state else [],
         "price": last["price"] if last else None, "status": "Live" if fresh else "Stale" if last else "Waiting",
         "received": last["received"] if last else None, "trade_time": last["source_ms"] / 1000 if last else None,
-        "source_label": "Index", "summary": summary,
+        "source_label": "Index", "summary": summary, "paper_results": results,
         "target": {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker},
     })
 
