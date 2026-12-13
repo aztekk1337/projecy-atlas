@@ -9,6 +9,7 @@ from oracle_leviathan import research_features
 from oracle_multi_signal import factor_vector
 from oracle_microflow import research_vector as micro_features
 from oracle_jsonl import utc
+from oracle_model_scorecard import matched_scorecard
 from oracle_prime_validation import MEMBERS, fit_weights
 from oracle_quant_validation import compare
 
@@ -177,7 +178,11 @@ def evaluate(rows, outcomes, cutoff, min_fit=120, min_calibration=50, min_holdou
         failures[name] = {"n": len(group),
                           "gaussian_direction_errors": sum((item[4] >= .5) != item[5] for item, _ in group),
                           "apex_direction_errors": sum((p >= .5) != item[5] for item, p in group)}
-    return {"version": VERSION, "status": "research_only", **counts, "error_counts_by_regime": failures,
+    scorecard = matched_scorecard(
+        [item[0] for item in test], outcomes, cutoff,
+        corrections={(item[0]["ticker"], item[1]): float(p) for item, p in zip(test, calibrated)},
+        min_contracts=min_holdout)
+    return {"version": VERSION, "status": "research_only", **counts, "matched_scorecard": scorecard, "error_counts_by_regime": failures,
             "market_cohort": dict(zip(("fit", "calibration", "holdout"), map(len, matched))),
             "microflow_cohort": dict(zip(("fit", "calibration", "holdout"), map(len, micro_cohort))),
             "models": results}
