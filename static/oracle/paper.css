@@ -1,9 +1,9 @@
-.atlas-paper { position:fixed; z-index:10001; bottom:max(12px,env(safe-area-inset-bottom)); right:max(12px,env(safe-area-inset-right)); font:inherit; color:#f4e9ef; }
+.atlas-paper { position:fixed; z-index:10001; bottom:calc(64px + env(safe-area-inset-bottom, 0px)); right:max(12px,env(safe-area-inset-right)); font:inherit; color:#f4e9ef; }
 .atlas-paper button { cursor:pointer; font:inherit; color:#f4e9ef; border:1px solid #704355; background:#241922; border-radius:8px; min-height:34px; padding:6px 9px; }
 .atlas-paper button:disabled { opacity:.45; cursor:not-allowed; }
 .atlas-paper button:focus-visible,.atlas-paper input:focus-visible { outline:2px solid #f69bb4; outline-offset:2px; }
 .atlas-paper .paper-fab { float:right; color:#fff; background:#ac3959; border-color:#f36a88; border-radius:99px; font-weight:700; padding:10px 15px; box-shadow:0 5px 25px #0008; }
-.paper-pop { width:min(350px, calc(100vw - 24px)); max-height:min(650px, calc(100dvh - 78px)); overflow:auto; background:#160f17; border:1px solid #744052; border-radius:14px; padding:13px; margin-bottom:9px; box-shadow:0 12px 45px #000b; display:flex; flex-direction:column; gap:9px; }
+.paper-pop { width:min(350px, calc(100vw - 24px)); max-height:min(650px, calc(100dvh - 132px)); overflow:auto; background:#160f17; border:1px solid #744052; border-radius:14px; padding:13px; margin-bottom:9px; box-shadow:0 12px 45px #000b; display:flex; flex-direction:column; gap:9px; }
 .paper-head,.paper-balance,.paper-market,.paper-qty,.paper-position-head,.paper-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; }
 .paper-head strong { display:block; font-size:1.05rem; }
 .paper-head small { display:block; color:#f8a5b9; letter-spacing:.08em; font-size:.61rem; font-weight:700; }
@@ -34,6 +34,6 @@
 .paper-foot { flex-wrap:wrap; }
 .paper-foot button { font-size:.67rem; min-height:30px; padding:4px 7px; }
 .paper-note { line-height:1.25; }
-@media(max-width:480px) { .atlas-paper { bottom:max(8px,env(safe-area-inset-bottom)); right:8px; } .paper-pop { max-height:calc(100dvh - 68px); } }
+@media(max-width:480px) { .atlas-paper { bottom:calc(62px + env(safe-area-inset-bottom, 0px)); right:8px; } .paper-pop { max-height:calc(100dvh - 128px); } }
 .atlas-paper { display:flex; flex-direction:column-reverse; align-items:flex-end; }
 .atlas-paper .paper-fab { float:none; }
