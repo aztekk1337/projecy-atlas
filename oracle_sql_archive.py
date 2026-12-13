@@ -41,6 +41,40 @@ class SqlArchive:
     def journal(self, name):
         return SqlJournal(self.dsn, name)
 
+    def live_view(self, ticker, version):
+        """One bounded, read-only query; no writer lock or full journal replay."""
+        try:
+            with psycopg.connect(self.dsn, connect_timeout=3, row_factory=dict_row, prepare_threshold=None) as db:
+                db.execute("SET LOCAL statement_timeout = '2s'")
+                rows = db.execute("""
+                    WITH recent AS (
+                        SELECT entry_id, data FROM oracle_contract_journal
+                        WHERE journal='confirmed-btc-contracts.jsonl'
+                        ORDER BY seq DESC LIMIT 192
+                    ), selected AS (
+                        SELECT * FROM recent
+                        UNION
+                        SELECT entry_id, data FROM oracle_contract_journal
+                        WHERE journal='confirmed-btc-contracts.jsonl' AND entry_id=%s
+                    )
+                    SELECT c.data AS contract, p.data AS call, s.data AS settlement
+                    FROM selected c
+                    LEFT JOIN oracle_contract_journal p ON p.journal='confirmed-btc-calls.jsonl' AND p.entry_id=c.entry_id
+                    LEFT JOIN oracle_contract_journal s ON s.journal='kalshi-settlements.jsonl' AND s.entry_id=c.entry_id
+                """, (ticker,)).fetchall()
+                opening = db.execute("""
+                    SELECT data FROM oracle_contract_journal
+                    WHERE journal='quant-shadow-forecasts.jsonl' AND entry_id=%s
+                """, (f"{ticker}:15m:{version}",)).fetchone()
+                settlement = db.execute("""
+                    SELECT data FROM oracle_contract_journal
+                    WHERE journal='kalshi-settlements.jsonl' AND entry_id=%s
+                """, (ticker,)).fetchone()
+            return {"contracts": rows, "opening": opening["data"] if opening else None,
+                    "settlement": settlement["data"] if settlement else None}
+        except psycopg.Error:
+            raise OSError("PostgreSQL live archive unavailable") from None
+
     def status(self):
         try:
             with psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
@@ -130,10 +164,15 @@ class SqlJournal:
     def put(self, key, data, replace=False):
         if replace:
             raise ValueError("Contract journals are immutable")
-        with self.open() as db:
+        with self.lock:
+            # Committed immutable entries cannot change. Avoid a network round trip
+            # for repeated checkpoint samples from the same worker.
             if key in self.entries:
                 return False
-            return self.append(db, key, data)
+            with self.open() as db:
+                if key in self.entries:
+                    return False
+                return self.append(db, key, data)
 
     def values(self):
         with self.lock:

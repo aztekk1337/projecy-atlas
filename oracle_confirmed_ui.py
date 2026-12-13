@@ -10,6 +10,10 @@ def call_snapshot(terms, now):
     """Read only the durable journal. A live forecast is never a locked call."""
     from oracle_contract_service import archive_path
     from oracle_contract_ui import contract_archive
+    from oracle_sql_archive import SqlArchive
+    from oracle_live_archive import live_archive
+    from oracle_quant_adapter import LIVE_VERSION
+    from oracle_confirmed_calls import score_history
     from oracle_performance import history_snapshot
     from market_dashboard import setting
 
@@ -19,7 +23,16 @@ def call_snapshot(terms, now):
     base, token = setting("ATLAS_ORACLE_HISTORY_URL"), setting("ATLAS_ORACLE_HISTORY_TOKEN")
     remote = False
     try:
-        if root:
+        if isinstance(root, SqlArchive):
+            status, data = live_archive(root, terms.ticker, LIVE_VERSION)
+            if data is None:
+                return {"label": "WAITING" if status == "loading" else "UNAVAILABLE",
+                        "detail": "Syncing confirmed calls…" if status == "loading" else "Confirmed call journal unavailable."}
+            records = data["contracts"]
+            rows = score_history([r["contract"] for r in records],
+                                 {r["contract"]["ticker"]: r["call"] for r in records if r["call"]},
+                                 {r["contract"]["ticker"]: r["settlement"] for r in records if r["settlement"]}, now)
+        elif root:
             archive = contract_archive(root)
             rows = archive.confirmed_calls.history(archive.settled(), now)
         elif base and token:
