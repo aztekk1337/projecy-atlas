@@ -13,7 +13,7 @@ PAPER_JS = JAVASCRIPT.with_name("paper.js")
 PAPER_HTML = JAVASCRIPT.with_name("paper.html")
 PAPER_CSS = JAVASCRIPT.with_name("paper.css")
 chart_component = st.components.v2.component(
-    "atlas_live_chart",
+    "atlas_live_chart_paper",
     html="""<section class="oracle-terminal-shell" aria-label="Oracle market chart">
     <div class="oracle-terminal-toolbar">
       <div><span class="oracle-terminal-label">ORACLE / MARKET</span>
