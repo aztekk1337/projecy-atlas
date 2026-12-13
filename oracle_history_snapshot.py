@@ -34,7 +34,9 @@ def snapshot(root, asset):
                 finals[row["ticker"]] = {key: final[key] for key in ("result", "settlement_index", "settled_at")}
         result[name] = {"rows": [{key: row[key] for key in FIELDS if key in row} for row in rows],
                         "outcomes": finals}
-    return {"asset": asset, "generated_at": utc_now(), "limit": LIMIT, "models": result}
+    now = utc_now()
+    return {"asset": asset, "generated_at": now, "limit": LIMIT, "models": result,
+            "btc_picks": storage.btc_picks.history(outcomes, now) if asset == "BTC" else []}
 
 
 def read_snapshot(base, token, asset, opener=None):

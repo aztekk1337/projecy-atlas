@@ -65,3 +65,9 @@ After the 1 Hz reference feed is live, open **Oracle → Live chart → Kalshi c
 - **Discord:** Set `ATLAS_QUANT_DISCORD_AUTHORIZED="true"` only if sharing these derived research estimates is permitted. With persistent recording, configure the existing `ATLAS_DISCORD_WEBHOOK_URL` on the collector. For temporary-only delivery, put both settings in the Streamlit server's secrets. The webhook publishes experimental forecasts and official results with checkpoint IDs. Retries and deduplication survive restarts only with persistent storage.
 
 The quote model, Coinbase opt-ins, production confidence gates and trading policy remain independent of these settings.
+
+## BTC five-minute lock
+
+On the existing persistent collector, deploy the updated code with the same authorized Kalshi and CF Benchmarks settings and `ATLAS_QUANT_SHADOW_AUTHORIZED=true`. The BTC lock worker shares the existing socket and stays independent of the settlement REST requests. From 5:00 to 4:45 remaining it records one experimental pick per observed BTC contract. A near-even estimate abstains, a stale feed gets a brief recovery window, and an observed contract with no committed pick is marked missed. There is no historical lock backfill. Contracts the collector never saw are outside lock coverage.
+
+Open **BTC → Prediction History** for finalized results, pick coverage, misses, and CSV export. The existing experimental history continues to show the 10-minute and 1-minute checkpoints. The optional Coinbase BTC-USD history requires `ATLAS_COINBASE_AUTHORIZED=true` on the dashboard. It measures the first open to the last close of complete quarter-hour intervals. Keep the separate Kalshi result column for scoring. If using remote history, restart the history bridge on the collector with the same updated code. Both new JSONL journals are included by the existing private backup utility.

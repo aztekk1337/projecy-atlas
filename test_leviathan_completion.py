@@ -35,7 +35,7 @@ class LeviathanCompletionTests(TestCase):
         second = update_markers(state, snapshot, 106.5)
         self.assertEqual(state["events"], second["events"])
         self.assertEqual(len(second["events"]), 3)
-        terms = SimpleNamespace(index="BRTI", ticker="fixture", target=50000.)
+        terms = SimpleNamespace(index="BRTI", ticker="fixture", target=50000., precision=2)
         ticks = [{"source_ms": 104300, "received": 104.4, "price": 50001.}]
         with patch("oracle_terminal.chart_component") as chart:
             benchmark_chart(terms, ticks, second)
