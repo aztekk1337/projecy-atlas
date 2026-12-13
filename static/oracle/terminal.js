@@ -298,6 +298,7 @@ export async function renderTerminal(component) {
     const shell = component.parentElement.querySelector(".oracle-terminal-shell");
     const host = component.parentElement.querySelector(".oracle-terminal-chart");
     renderSummary(shell, component.data);
+    renderPaper(shell, component);
     const status = component.parentElement.querySelector(".oracle-terminal-error");
     let pending = states.get(host);
     if (pending) {

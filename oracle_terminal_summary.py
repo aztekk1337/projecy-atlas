@@ -44,6 +44,9 @@ def terminal_summary(asset, terms, market, research, quote, reversal, now, confi
             "strike": float(terms.target) if terms else None,
             "probability_yes": p, "live_lean": current,
             "forecast_reason": research.get("reason") if p is None else None,
-            "quote_status": quote_status, **prices,
+            "quote_status": quote_status, "quote_time": source_at if live else None,
+            "quote_received": received if live else None, "server_time": now.timestamp(),
+            "contract_close": terms.closes.isoformat() if terms else None,
+            "contract_open": terms.opened.isoformat() if terms else None, **prices,
             "reversal": reversal.get("state", "Waiting"), "volume": vol,
             "confirmed": confirmed if confirmed is not None else {"label": "NOT AVAILABLE", "detail": "Confirmed-call research is BTC only."}}
