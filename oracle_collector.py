@@ -104,10 +104,11 @@ def run_forever(log, feed):
 
 def start_services(log, feed, get=os.environ.get, market=None):
     from atlas_discord import Publisher, kalshi_service
-    from oracle_contract_service import ContractArchive, archive_path, start_contract_worker
+    from oracle_contract_service import ContractArchive, archive_path, local_archive_path, start_contract_worker
 
     webhook = get("ATLAS_DISCORD_WEBHOOK_URL")
     root = archive_path(get)
+    local_root = local_archive_path(get)
     kalshi = market
     if kalshi is None and (webhook or root):
         try:
@@ -115,16 +116,16 @@ def start_services(log, feed, get=os.environ.get, market=None):
         except (ValueError, TypeError):
             print("Kalshi signing credentials could not be loaded.", flush=True)
     try:
-        start_contract_worker(kalshi, root, get, feed)
-        if kalshi and root and str(get('ATLAS_RELIABILITY_SOAK', '')).strip().lower() == 'true':
+        start_contract_worker(kalshi, root, get, feed, ledger=log)
+        if kalshi and local_root and str(get('ATLAS_RELIABILITY_SOAK', '')).strip().lower() == 'true':
             from atlas_reliability_soak import start_soak
-            start_soak(kalshi, root)
+            start_soak(kalshi, local_root)
     except (OSError, ValueError, TypeError):
         print("Kalshi contract worker unavailable. Check CF entitlement, signing key and storage.", flush=True)
     try:
         from oracle_finance_monitor import start_finance_monitor
 
-        start_finance_monitor(root, get)
+        start_finance_monitor(local_root, get)
     except (OSError, ValueError, TypeError):
         print("Finance monitor unavailable. Check the configured series and private directory.", flush=True)
     if webhook:
@@ -138,14 +139,15 @@ def start_services(log, feed, get=os.environ.get, market=None):
                 research = (QuantArchive(root) if root and
                             str(get("ATLAS_QUANT_DISCORD_AUTHORIZED", "")).strip().lower() == "true" else None)
                 reversal = None
-                if research and str(get("ATLAS_REVERSAL_DISCORD_AUTHORIZED", "")).strip().lower() == "true":
+                if research and local_root and str(get("ATLAS_REVERSAL_DISCORD_AUTHORIZED", "")).strip().lower() == "true":
                     from oracle_jsonl import Journal
                     from pathlib import Path
 
-                    reversal = Journal(Path(root) / "reversal-events.jsonl", timestamp_field="as_of")
+                    reversal = Journal(Path(local_root) / "reversal-events.jsonl", timestamp_field="as_of")
                 Publisher(directory, log, feed, webhook, kalshi, reversal=reversal,
                           contracts=ContractArchive(root) if root else None, research=research,
                           leviathan=str(get("ATLAS_LEVIATHAN_DISCORD_AUTHORIZED", "")).strip().lower() == "true",
+                          confirmed=str(get("ATLAS_CONFIRMED_DISCORD_AUTHORIZED", "")).strip().lower() == "true",
                           legacy=str(get("ATLAS_LEGACY_DISCORD_ALERTS", "")).lower() == "true").start()
             except (OSError, ValueError):
                 print("Discord publisher could not start. Check the webhook URL and state directory.", flush=True)

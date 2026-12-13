@@ -23,6 +23,16 @@ Use an existing always-on Docker host with sufficient resources, or create an ap
 
 Run `python -m oracle_admin check-collector` with the runtime environment to check the heartbeat. Check **Oracle → Infrastructure health** for connection state, exchange latency, database status, collector uptime, and the most recent issue and resolution. For a rollout, close all dashboards, observe advancing prediction and resolution timestamps, restart the worker and dashboard, and confirm prior ledger rows remain.
 
+### Automatic verification
+
+The System Health view refreshes its evidence checks every 30 seconds while open. A successful ledger read is not a successful collector: check committed heartbeats, recent direction forecasts and saved direction results separately. The confirmed-call checks inspect the recent persistent Kalshi archive and only count official finalized outcomes; a call pending more than 30 minutes after close is flagged for review, not guessed. A quiet market or disabled Coinbase experiment can legitimately leave checks waiting.
+
+Run `python -m oracle_admin check-verification` from the same configured worker environment for a JSON report (nonzero unless all evidence checks pass). Schedule it on an existing worker host if unattended checks are needed. The contract worker already polls official settlements roughly once a minute. PostgreSQL now stores both direction forecasts and the immutable Kalshi contract journals (input samples, validated and experimental forecasts, locked and confirmed picks, finalized settlements, authorized research coverage and book samples). The same database URL activates this backend on the dashboard and collector. No additional database is required.
+
+For an existing JSONL deployment, stop all writers, privately back up the original directory, initialize the updated schema, and run `python -m oracle_admin migrate-contracts` with the database URL and the existing directory configured as `ATLAS_ORACLE_CONTRACT_DATA_DIR`. The import keys are immutable and idempotent; an identity conflict aborts that journal, and no source file is removed. Run it before starting upgraded writers. Old process-only temporary records cannot be recovered after restart. The Discord delivery outbox, finance monitor and reversal event files still require their separate persistent filesystem when enabled. In managed-schema mode re-run owner initialization and grants before deploying.
+
+The SQL archive does not keep the worker running: keep an independently supervised host if you need uninterrupted coverage, and configure both app and worker with the same runtime database secret. PostgreSQL cannot recover calls that were never observed when the worker was offline.
+
 ## Kalshi secrets
 
 1. In the authorized Kalshi account, create an API key under the account's API Keys settings. Choose a market-data-only scope if the account offers one. Keep the downloaded private key in a secure location.

@@ -52,6 +52,11 @@ def oracle_panel(production=False):
     .oracle-prob strong{display:block;font-size:clamp(1.7rem,5vw,2.5rem);font-variant-numeric:tabular-nums}
     .oracle-meter{height:7px;border-radius:5px;overflow:hidden;display:flex;background:#321723;margin-bottom:6px}
     .oracle-meter i{display:block;height:100%}
+    .oracle-hero.is-production{padding:8px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:0}
+    .oracle-hero.is-production .oracle-title{font:700 .98rem/1.3 system-ui,sans-serif;margin:0;letter-spacing:.08em}
+    .oracle-hero.is-production .oracle-overline{font-size:.59rem;letter-spacing:.1em}
+    .oracle-hero.is-production .oracle-sub,.oracle-hero.is-production .oracle-seal{display:none}
+    .oracle-hero.is-production::after{display:none}
     @media(max-width:600px){.oracle-hero{padding:11px 13px}.oracle-seal{display:none}.oracle-sub{max-width:83%}.oracle-prob{padding:9px}.oracle-probs{gap:7px}.oracle-overline{font-size:.63rem;letter-spacing:.1em}.oracle-title{font-size:clamp(1.45rem,6.5vw,2.2rem)}.oracle-state{letter-spacing:.06em}}
     </style>
     <div class="oracle-hero">
@@ -59,7 +64,7 @@ def oracle_panel(production=False):
     <div class="oracle-overline">CRIMSON PROTOCOL</div>
     <h1 class="oracle-title">ORACLE SCANNER</h1>
     <div class="oracle-sub">Contract-Aware Intelligence</div>
-    </div>""")
+    </div>""".replace('class="oracle-hero"', 'class="oracle-hero is-production"' if production else 'class="oracle-hero"'))
     if production:
         production_panel()
         return
@@ -136,12 +141,13 @@ def production_panel():
                 live_intel_panel()
         return
 
-    st.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
-                 on_change=remember_choice, args=("atlas_crypto", "oracle_asset"))
+    market_control, view_control = st.columns([1, 2], gap="small")
+    market_control.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
+                             on_change=remember_choice, args=("atlas_crypto", "oracle_asset"))
     asset = st.session_state.oracle_asset
     if st.session_state.pop("atlas_reset_crypto_view", False):
         st.session_state["oracle_performance_view"] = "Live Probability Engine"
-    page = st.selectbox("Oracle view", [
+    page = view_control.selectbox("Oracle view", [
         "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
         "Model Performance", "Test Lab", "Live Intel", "System Health", "Settings",
     ], key="oracle_performance_view")

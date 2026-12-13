@@ -1,9 +1,10 @@
 """Immutable BTC picks and independently sourced 15-minute price history."""
 
+from oracle_sql_archive import journal
 from datetime import timedelta
 
 from oracle_feed import MINUTE
-from oracle_jsonl import Journal, utc, utc_now
+from oracle_jsonl import utc, utc_now
 from oracle_quant_adapter import LIVE_VERSION, live_forecast, settlement_call
 
 LOCK = timedelta(minutes=5)
@@ -18,8 +19,8 @@ def in_lock_window(close, now):
 
 class BtcPicks:
     def __init__(self, root, clock=utc_now):
-        self.contracts = Journal(root / "btc-pick-contracts.jsonl")
-        self.picks = Journal(root / "btc-locked-picks.jsonl")
+        self.contracts = journal(root, "btc-pick-contracts.jsonl")
+        self.picks = journal(root, "btc-locked-picks.jsonl")
         self.clock = clock
 
     def observe(self, terms, ticks, now):

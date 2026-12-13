@@ -146,6 +146,44 @@ function displayPrice(value, precision) {
     }).format(value);
 }
 
+function renderSummary(shell, data) {
+    const info = data.summary;
+    shell.classList.toggle("is-contract", Boolean(info));
+    for (const selector of [".oracle-terminal-meta", ".oracle-terminal-overview", ".oracle-terminal-quotes", ".oracle-terminal-signal-strip"]) {
+        shell.querySelector(selector).hidden = !info;
+    }
+    if (!info) return;
+    const node = key => shell.querySelector('[data-summary="' + key + '"]');
+    const put = (key, value) => { node(key).textContent = value ?? "—"; };
+    const pct = n => Number.isFinite(n) ? (n * 100).toFixed(1) + "%" : "—";
+    const cents = n => Number.isFinite(n) ? (n * 100).toFixed(1) + "¢" : "—";
+    put("countdown", info.countdown);
+    put("strike", Number.isFinite(info.strike) ? displayPrice(info.strike, data.precision ?? 2) : "—");
+    const call = info.confirmed || {};
+    put("call", call.side ? (call.side === "YES" ? "▲ UP" : "▼ DOWN") + " · LOCKED" : call.label);
+    node("call").dataset.side = call.side || "";
+    put("call-detail", (call.detail || "") + (call.remote ? " · ≤30s refresh" : ""));
+    put("entry", call.side ? pct(call.confidence) + " est. · " + cents(call.entry) + " ask · " + cents(call.edge) + " edge" : "");
+    put("lean", info.live_lean === "INSUFFICIENT EVIDENCE" ? "WAITING" : info.live_lean);
+    const p = info.probability_yes;
+    const known = Number.isFinite(p) && p >= 0 && p <= 1;
+    put("yes", "YES " + pct(known ? p : null));
+    put("no", "NO " + pct(known ? 1-p : null));
+    const track = shell.querySelector(".oracle-prob-track");
+    track.dataset.available = String(known);
+    track.querySelector("i").style.width = (known ? p*100 : 0) + "%";
+    track.setAttribute("aria-label", known ? "YES " + pct(p) + ", NO " + pct(1-p) : "Probability unavailable");
+    put("yes-quote", cents(info.yes_bid) + " / " + cents(info.yes_ask));
+    put("no-quote", cents(info.no_bid) + " / " + cents(info.no_ask));
+    put("volume", Number.isFinite(info.volume) ? new Intl.NumberFormat("en-US",{notation:"compact",maximumFractionDigits:1}).format(info.volume) : "—");
+    put("reversal", info.reversal);
+    put("quote-status", info.quote_status);
+    put("reason", info.forecast_reason || "");
+    const recent = Array.isArray(call.recent) ? call.recent : [];
+    shell.querySelector(".oracle-terminal-recent").hidden = !recent.length;
+    put("recent", recent.map(win => win ? "✓" : "✗").join(" "));
+}
+
 function draw(state, data) {
     state.data = data;
     const index = data.chart_type === "index";
@@ -259,6 +297,7 @@ function draw(state, data) {
 export async function renderTerminal(component) {
     const shell = component.parentElement.querySelector(".oracle-terminal-shell");
     const host = component.parentElement.querySelector(".oracle-terminal-chart");
+    renderSummary(shell, component.data);
     const status = component.parentElement.querySelector(".oracle-terminal-error");
     let pending = states.get(host);
     if (pending) {

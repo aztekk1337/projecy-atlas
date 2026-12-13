@@ -3,16 +3,18 @@
 from collections import defaultdict
 from datetime import timedelta
 import os
-from pathlib import Path
 import time
+import socket
+from oracle_sql_archive import SqlArchive, journal
 from urllib.error import HTTPError
 
 from market_streams import decimal, retry_after
 from oracle_btc_pick import BtcPicks, in_lock_window
+from oracle_confirmed_calls import ConfirmedCalls, MIN_OBSERVATION, CUTOFF
 from oracle_contract_data import official_terms, settlement
 from oracle_contract_model import CHECKPOINTS, checkpoint, features, train
 from oracle_feed import ASSETS
-from oracle_jsonl import Journal, utc, utc_now
+from oracle_jsonl import utc, utc_now
 
 
 def verified_settlement(candidate, result, now):
@@ -27,14 +29,13 @@ def verified_settlement(candidate, result, now):
 
 class ContractArchive:
     def __init__(self, root):
-        root = Path(root)
-        root.mkdir(parents=True, mode=0o700, exist_ok=True)
-        self.samples = Journal(root / "kalshi-inputs.jsonl")
-        self.settlements = Journal(root / "kalshi-settlements.jsonl")
-        self.forecasts = Journal(root / "kalshi-forecasts.jsonl")
-        self.experiments = Journal(root / "kalshi-coinbase-research.jsonl")
+        self.samples = journal(root, "kalshi-inputs.jsonl")
+        self.settlements = journal(root, "kalshi-settlements.jsonl")
+        self.forecasts = journal(root, "kalshi-forecasts.jsonl")
+        self.experiments = journal(root, "kalshi-coinbase-research.jsonl")
         self.resolve_offset = 0
         self.btc_picks = BtcPicks(root)
+        self.confirmed_calls = ConfirmedCalls(root)
 
     def inputs(self, terms, now, fields):
         key = f"{terms.ticker}:{int(fields[0] // 10)}"
@@ -53,7 +54,7 @@ class ContractArchive:
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in (*self.btc_picks.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
+        for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -122,6 +123,11 @@ class ContractWorker:
         self.last_sample = {}
         self.retrain_at = 0.
         self.resolve_at = 0.
+        self.ledger = None
+        self.worker_id = "kalshi:" + (os.environ.get("ATLAS_ORACLE_WORKER_ID") or socket.gethostname())
+        self.started_at = utc_now()
+        self.heartbeat_at = float("-inf")
+        self.last_fresh = {}
 
     def cycle(self, now):
         if time.monotonic() >= self.resolve_at:
@@ -179,6 +185,8 @@ class ContractWorker:
             vector = features(terms, ticks, volume, now)
             model = self.models.get(asset)
             estimate = model.probability(vector) if model and vector is not None else None
+            if vector is not None:
+                self.last_fresh[asset] = now
             if self.last_sample.get(asset) != bucket and vector is not None:
                 self.archive.inputs(terms, now, vector)
                 if estimate is not None:
@@ -226,21 +234,50 @@ class ContractWorker:
                 print(f"Oracle BTC lock: {type(error).__name__}", flush=True)
             time.sleep(1)
 
+    def run_confirmed_calls(self):
+        """Independent of model training and REST settlement requests."""
+        while True:
+            try:
+                now = utc_now()
+                quote = self.market.view("BTC", now.timestamp())
+                terms = official_terms("BTC", quote.get("contract"))
+                if terms:
+                    ticks = (self.market.reference_ticks(terms.index, now)
+                             if terms.opened + MIN_OBSERVATION <= now < terms.closes - CUTOFF else ())
+                    self.archive.confirmed_calls.observe(terms, ticks, quote, now)
+                else:
+                    self.archive.confirmed_calls.streak = None
+            except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
+                self.archive.confirmed_calls.streak = None
+                print(f"Oracle confirmed call: {type(error).__name__}", flush=True)
+            time.sleep(1)
+
     def run(self):
         while True:
             try:
-                self.cycle(utc_now())
+                now = utc_now()
+                self.cycle(now)
+                if self.ledger and time.monotonic() - self.heartbeat_at >= 10:
+                    healthy = sum(0 <= (now - at).total_seconds() < 20 for at in self.last_fresh.values())
+                    self.ledger.heartbeat(self.worker_id, self.started_at, healthy)
+                    self.heartbeat_at = time.monotonic()
             except (OSError, ValueError, TypeError) as error:
                 print(f"Oracle contract worker: {type(error).__name__}", flush=True)
             time.sleep(1)
 
 
-def archive_path(get=os.environ.get):
+def local_archive_path(get=os.environ.get):
     return (get("ATLAS_ORACLE_CONTRACT_DATA_DIR") or get("ATLAS_ORACLE_DATA_DIR")
             or get("ATLAS_DISCORD_STATE_DIR"))
 
 
-def start_contract_worker(market, root, get=os.environ.get, feed=None):
+def archive_path(get=os.environ.get):
+    local = local_archive_path(get)
+    dsn = get("ATLAS_ORACLE_DATABASE_URL")
+    return SqlArchive(dsn, str(local) if local else None) if dsn else local
+
+
+def start_contract_worker(market, root, get=os.environ.get, feed=None, ledger=None):
     if not market or not root:
         return None
     quant = None
@@ -250,14 +287,16 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
     capture_books = str(get("ATLAS_QUANT_BOOK_RECORDING_AUTHORIZED", "")).strip().lower() == "true"
     proxy = feed if str(get("ATLAS_COINBASE_CONTRACT_RESEARCH", "")).strip().lower() == "true" else None
     worker = ContractWorker(ContractArchive(root), market, None, quant, capture_books, proxy)
-    if str(get("ATLAS_REVERSAL_RECORD_AUTHORIZED", "")).strip().lower() == "true":
+    worker.ledger = ledger
+    if local_archive_path(get) and str(get("ATLAS_REVERSAL_RECORD_AUTHORIZED", "")).strip().lower() == "true":
         from oracle_reversal import ReversalRecorder
 
-        worker.reversal = ReversalRecorder(root)
+        worker.reversal = ReversalRecorder(local_archive_path(get))
     worker.microflow = str(get("ATLAS_MICROFLOW_SHADOW", "")).strip().lower() == "true"
     from atlas_worker import supervise_worker
 
     supervise_worker("oracle-contract-worker", worker.run)
     if quant:
         supervise_worker("oracle-btc-picks", worker.run_btc_picks)
+    supervise_worker("oracle-confirmed-calls", worker.run_confirmed_calls)
     return worker

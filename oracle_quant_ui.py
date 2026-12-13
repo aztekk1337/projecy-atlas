@@ -13,6 +13,9 @@ from oracle_multi_signal import VERSION as MULTI_SIGNAL_VERSION
 
 @st.cache_resource
 def quant_archive(root):
+    from oracle_sql_archive import SqlArchive
+    if isinstance(root, SqlArchive):
+        contract_archive(root)  # Initialize the shared schema once when allowed.
     return QuantArchive(root)
 
 
@@ -28,7 +31,7 @@ def quant_panel(asset):
                     horizontal=True)
     root = archive_path(setting)
     if not root:
-        st.info("Configure a persistent Oracle data directory for collector research records.")
+        st.info("Configure PostgreSQL or a persistent Oracle data directory for collector research records.")
         return
     archive = quant_archive(root)
     try:
