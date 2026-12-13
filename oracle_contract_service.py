@@ -9,6 +9,7 @@ from urllib.error import HTTPError
 
 from market_streams import decimal, retry_after
 from oracle_btc_pick import BtcPicks, in_lock_window
+from oracle_confirmed_calls import ConfirmedCalls, MIN_OBSERVATION, CUTOFF
 from oracle_contract_data import official_terms, settlement
 from oracle_contract_model import CHECKPOINTS, checkpoint, features, train
 from oracle_feed import ASSETS
@@ -35,6 +36,7 @@ class ContractArchive:
         self.experiments = Journal(root / "kalshi-coinbase-research.jsonl")
         self.resolve_offset = 0
         self.btc_picks = BtcPicks(root)
+        self.confirmed_calls = ConfirmedCalls(root)
 
     def inputs(self, terms, now, fields):
         key = f"{terms.ticker}:{int(fields[0] // 10)}"
@@ -53,7 +55,7 @@ class ContractArchive:
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in (*self.btc_picks.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
+        for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -226,6 +228,24 @@ class ContractWorker:
                 print(f"Oracle BTC lock: {type(error).__name__}", flush=True)
             time.sleep(1)
 
+    def run_confirmed_calls(self):
+        """Independent of model training and REST settlement requests."""
+        while True:
+            try:
+                now = utc_now()
+                quote = self.market.view("BTC", now.timestamp())
+                terms = official_terms("BTC", quote.get("contract"))
+                if terms:
+                    ticks = (self.market.reference_ticks(terms.index, now)
+                             if terms.opened + MIN_OBSERVATION <= now < terms.closes - CUTOFF else ())
+                    self.archive.confirmed_calls.observe(terms, ticks, quote, now)
+                else:
+                    self.archive.confirmed_calls.streak = None
+            except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
+                self.archive.confirmed_calls.streak = None
+                print(f"Oracle confirmed call: {type(error).__name__}", flush=True)
+            time.sleep(1)
+
     def run(self):
         while True:
             try:
@@ -260,4 +280,5 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None):
     supervise_worker("oracle-contract-worker", worker.run)
     if quant:
         supervise_worker("oracle-btc-picks", worker.run_btc_picks)
+    supervise_worker("oracle-confirmed-calls", worker.run_confirmed_calls)
     return worker

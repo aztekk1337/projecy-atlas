@@ -317,7 +317,7 @@ def kalshi_performance(asset, now, view=None):
     group = st.radio("Kalshi prediction records", ["Experimental math", "Validated ML"], horizontal=True)
     experimental = group == "Experimental math"
     records, outcomes, bounded, attempts = [], {}, False, []
-    btc_rows, btc_checkpoints = [], []
+    btc_rows, btc_checkpoints, confirmed_rows = [], [], []
     root = archive_path(setting)
     base, token = setting("ATLAS_ORACLE_HISTORY_URL"), setting("ATLAS_ORACLE_HISTORY_TOKEN")
     if root:
@@ -327,6 +327,7 @@ def kalshi_performance(asset, now, view=None):
             records, outcomes = journal.values(), archive.settled()
             if asset == "BTC":
                 btc_rows = archive.btc_picks.history(outcomes, now)
+                confirmed_rows = archive.confirmed_calls.history(outcomes, now)
                 btc_checkpoints = records if experimental else quant_archive(root).forecasts.values()
             if experimental and view != "Prediction History":
                 attempts = [row for row in quant_archive(root).coverage.values() if row["asset"] == asset]
@@ -336,6 +337,7 @@ def kalshi_performance(asset, now, view=None):
         try:
             data = history_snapshot(base, token, asset)
             btc_rows = data.get("btc_picks", [])
+            confirmed_rows = data.get("confirmed_calls", [])
             if asset == "BTC":
                 btc_checkpoints = data["models"]["research"]["rows"]
             sample = data["models"]["research" if experimental else "validated"]
@@ -358,6 +360,9 @@ def kalshi_performance(asset, now, view=None):
             records = list(indexed.values())
             outcomes = {**settled, **outcomes}
     if asset == "BTC":
+        from oracle_confirmed_ui import confirmed_history
+
+        confirmed_history(confirmed_rows)
         render_btc_picks(btc_rows, now, btc_checkpoints)
     frame = contract_rows_frame(records, outcomes, asset, now, experimental=experimental)
     if experimental and not frame.empty:

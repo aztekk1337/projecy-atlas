@@ -146,6 +146,7 @@ def start_services(log, feed, get=os.environ.get, market=None):
                 Publisher(directory, log, feed, webhook, kalshi, reversal=reversal,
                           contracts=ContractArchive(root) if root else None, research=research,
                           leviathan=str(get("ATLAS_LEVIATHAN_DISCORD_AUTHORIZED", "")).strip().lower() == "true",
+                          confirmed=str(get("ATLAS_CONFIRMED_DISCORD_AUTHORIZED", "")).strip().lower() == "true",
                           legacy=str(get("ATLAS_LEGACY_DISCORD_ALERTS", "")).lower() == "true").start()
             except (OSError, ValueError):
                 print("Discord publisher could not start. Check the webhook URL and state directory.", flush=True)

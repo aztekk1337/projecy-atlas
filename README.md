@@ -69,3 +69,11 @@ To host both services on a persistent machine, supply the variables above throug
 See [Phase 2 production activation](infra/production.md) for managed PostgreSQL roles, hosting, Kalshi secrets, automated backup and restore, and production latency measurement.
 
 For persistent JSONL forecasts and Discord alerts without PostgreSQL, see the [ATLAS DISCORD setup guide](infra/discord.md).
+
+## Confirmed BTC calls (experimental)
+
+Oracle's BTC live panel shows a separate, immutable paper-only confirmation call. A collector observes the market for at least one minute, then scans until five minutes remain. Both the Gaussian and Student-t estimates must favor the same side with at least 65% estimated probability; recent index momentum must agree, fresh Kalshi quotes must have a spread no wider than 10¢, and estimated edge must exceed 3¢ per contract after an illustrative general taker fee (multiplier 1, rounded up for one contract). Fresh opposing observed trade flow vetoes the call; unavailable trade flow is not invented. The rule must persist for at least 10 seconds on distinct reference observations without a gap above 3 seconds. These are research settings, not calibrated confidence or a validated trading strategy. No call is forced and no order is placed. The five-minute pick remains independent.
+
+The confirmed worker runs with the existing collector and persistent JSONL path. The history bridge must be upgraded and the collector restarted to expose the new journal to remote Streamlit deployments. History records official finalized Kalshi results and illustrative one-contract P&L, assuming the recorded ask was filled and the estimated fee applies. Actual fees may vary by market and fills are not guaranteed. See https://kalshi.com/fee-schedule. No retrospective calls are generated. During downtime the collector may miss windows; a missing call is not a loss or proof of intentional abstention.
+
+Optional Discord delivery uses the existing authorized webhook and durable outbox. Set `ATLAS_CONFIRMED_DISCORD_AUTHORIZED=true` on the collector to opt in. Expired calls are not queued as new alerts.

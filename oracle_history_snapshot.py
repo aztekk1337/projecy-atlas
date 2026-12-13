@@ -36,7 +36,8 @@ def snapshot(root, asset):
                         "outcomes": finals}
     now = utc_now()
     return {"asset": asset, "generated_at": now, "limit": LIMIT, "models": result,
-            "btc_picks": storage.btc_picks.history(outcomes, now) if asset == "BTC" else []}
+            "btc_picks": storage.btc_picks.history(outcomes, now) if asset == "BTC" else [],
+            "confirmed_calls": storage.confirmed_calls.history(outcomes, now) if asset == "BTC" else []}
 
 
 def read_snapshot(base, token, asset, opener=None):

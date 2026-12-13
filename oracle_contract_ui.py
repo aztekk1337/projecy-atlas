@@ -74,6 +74,10 @@ def contract_panel(asset, kalshi_only=False):
         diagnostics = stream.reference_diagnostics(terms.index, utc_now())
         if diagnostics:
             reference_status = diagnostics[0]["Status"]
+    if asset == "BTC":
+        from oracle_confirmed_ui import live_call_panel
+
+        live_call_panel(terms, now, ticks)
     with st.container(key="oracle_forecast_summary"):
         research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
         reversal = update_reversal(terms, research, forecast_at)
@@ -217,9 +221,9 @@ def render_live_math(terms, ticks, quote, reference_status=None):
         st.markdown(f"#### Experimental lean · **{lean}**" if lean else "#### Experimental lean · **Even odds**")
         st.caption("Low confidence · Forecast remains neutral")
     elif gaussian is not None:
-        st.markdown(f"#### Oracle call · **{outcome}**")
+        st.markdown(f"#### Experimental live lean · **{outcome}**")
     else:
-        st.markdown("#### Oracle call · Insufficient evidence")
+        st.markdown("#### Experimental live lean · Insufficient evidence")
     a, b = st.columns(2)
     a.metric("Experimental YES", f"{gaussian:.1%}" if gaussian is not None else "Unavailable")
     b.metric("Experimental NO", f"{1 - gaussian:.1%}" if gaussian is not None else "Unavailable")

@@ -128,7 +128,7 @@ def kalshi_service(get=os.environ.get):
 
 
 class Publisher:
-    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True, reversal=None, leviathan=False):
+    def __init__(self, root, ledger, feed, url, kalshi=None, bloodhunt_feed=bloodhunt, contracts=None, research=None, legacy=True, reversal=None, leviathan=False, confirmed=False):
         root = Path(root)
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.ledger, self.feed, self.kalshi, self.bloodhunt_feed = ledger, feed, kalshi, bloodhunt_feed
@@ -136,6 +136,7 @@ class Publisher:
         self.research = research
         self.reversal = reversal
         self.leviathan = leviathan
+        self.confirmed = confirmed
         self.legacy = legacy
         self.started = time.monotonic()
         self.next_health = 0.
@@ -198,6 +199,22 @@ class Publisher:
             self.outbox.queue(*research_event(row))
             if outcome := outcomes.get(row["ticker"]):
                 self.outbox.queue(*research_event(row, outcome))
+
+    def publish_confirmed(self, now):
+        if not self.confirmed or self.contracts is None:
+            return
+        rows = self.contracts.confirmed_calls.history(self.contracts.settled(), now)
+        for row in rows:
+            if row["pick"] not in ("YES", "NO") or now >= utc(row["close"]):
+                continue
+            side = "UP" if row["pick"] == "YES" else "DOWN"
+            body = (f"**BTC · {side} · LOCKED**\n"
+                    f"{row['ticker']} · closes {row['close']}\n"
+                    f"Experimental estimate {row['confidence']:.1%} · paper ask {row['entry_ask'] * 100:.1f}¢\n"
+                    f"Estimated edge {row['edge_estimate'] * 100:+.1f}¢ per contract after assumed fee.\n"
+                    "Unvalidated research; no trade executed.")
+            self.notify("confirmed-call:" + row["id"], "Oracle · Confirmed paper call",
+                        body, GREEN if side == "UP" else RED, row["recorded_at"])
 
     def publish_reversals(self, now):
         if self.reversal is None:
@@ -397,6 +414,7 @@ class Publisher:
                 self.outbox.flush(limit=1)
                 self.publish_contracts()
                 self.publish_research()
+                self.publish_confirmed(now)
                 self.publish_reversals(now)
                 self.publish_kalshi_report(now)
                 self.market_alerts(now)
