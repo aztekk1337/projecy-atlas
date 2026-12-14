@@ -81,3 +81,9 @@ Optional Discord delivery uses the existing authorized webhook and durable outbo
 ### Unified Oracle terminal
 
 The production live screen places the verified reference chart, current index and strike, market countdown, confirmed BTC call, experimental YES/NO estimate, fresh bid/ask quotes, observed volume, reversal state and recent settled calls in one responsive terminal. The confirmed call is independent of the changing live estimate; remote records may lag the collector by approximately 30 seconds. Stale or unverified quotes are blank rather than presented as current. Price and quote feeds, model details, and research settings remain independent; expanded analysis panels stay below the terminal. The chart still supports range selection, line/10-second candles, and fullscreen.
+
+### Oracle decision diagnostics and late scalp research
+
+On BTC **Prediction History**, decision diagnostics aggregate the actual strict confirmation loop's primary reason per minute, including missing verified contracts and storage/collector failures. Writes run off the confirmation thread; a bounded queue may drop minutes during outages and the last partial minute can be lost during a restart. Older no-trade rows have no reconstructed explanations.
+
+The separate **Late scalp v1** research ledger defaults on while the existing authorized BTC collector runs (disable with `ATLAS_ORACLE_SCALP_ENABLED=false`). It uses one simulated contract per observed window, immutable entries and exits in the configured archive, and official settlement when no fresh early exit succeeded. It does not use the browser's simulated wallet, place real orders or guarantee continuous uptime. The trailing high-water mark is in process memory and resets on restart. The strict rules are unchanged. Compare estimated fee-inclusive results and export each strategy's history; not an equal-window backtest or live fill verification.
