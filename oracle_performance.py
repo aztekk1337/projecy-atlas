@@ -105,7 +105,7 @@ def render_performance(frame, failures, asset, now):
                      column_config={"Accuracy": st.column_config.NumberColumn(format="percent")})
         st.download_button("Export period performance report", report.to_csv(index=False),
                            f"oracle-{asset}-performance-summary.csv", "text/csv")
-        choice = st.selectbox("Performance period", tuple(WINDOWS), index=1, key="oracle_perf_window")
+        choice = st.selectbox("Performance period", tuple(WINDOWS), index=1, key="oracle_perf_window", filter_mode=None)
         selected = period(frame, now, WINDOWS[choice])
         metrics = comparison(selected)
         if not metrics.empty:
@@ -131,7 +131,7 @@ def render_performance(frame, failures, asset, now):
                      "Price MAE (USD)": "{:.6g}", "Price RMSE (USD)": "{:.6g}"}))
         st.markdown("#### Prediction history")
         left, right = st.columns(2)
-        status = left.selectbox("Status", ["All", "Correct", "Incorrect", "Pending", "Unverifiable"])
+        status = left.selectbox("Status", ["All", "Correct", "Incorrect", "Pending", "Unverifiable"], filter_mode=None)
         search = right.text_input("Search dates, model versions or reasons").strip()
         history = selected if status == "All" else selected.loc[selected.status.eq(status)]
         if search:
@@ -224,7 +224,7 @@ def render_contract_performance(frame, asset, now, group="Validated ML", bounded
     st.caption("Unverifiable indicates that Atlas has no verified settlement 24 hours after close. "
                "The status can update if an official result becomes available.")
     st.subheader("Prediction history")
-    status = st.selectbox("Status", ("All", *statuses))
+    status = st.selectbox("Status", ("All", *statuses), filter_mode=None)
     query = st.text_input("Search prediction ID, ticker, date or model").strip()
     filtered = frame if status == "All" else frame.loc[frame.status.eq(status)]
     if query:
@@ -370,7 +370,7 @@ def kalshi_performance(asset, now, view=None):
     frame = contract_rows_frame(records, outcomes, asset, now, experimental=experimental)
     if experimental and not frame.empty:
         versions = frame.model_version.drop_duplicates().iloc[::-1].tolist()
-        version = st.selectbox("Research model version", versions)
+        version = st.selectbox("Research model version", versions, filter_mode=None)
         frame = frame.loc[frame.model_version.eq(version)]
         attempts = [row for row in attempts if row["model_version"] == version]
     if attempts and view != "Prediction History":

@@ -26,9 +26,29 @@ class AppSmokeTest(unittest.TestCase):
         self.assertFalse(any(r.key == "atlas_module" for r in app.radio))
         self.assertFalse(any(button.label.startswith("Paper") for button in app.button))
 
+    def test_production_navigation_changes_in_one_widget_update(self):
+        quote = {"status": "Disconnected", "contract": None}
+        with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.server_opt_in", return_value=False):
+            app = AppTest.from_file("app.py", default_timeout=30).run()
+            app.selectbox(key="oracle_asset").set_value("ETH").run()
+            self.assertFalse(list(app.exception))
+            self.assertEqual(app.selectbox(key="oracle_asset").value, "ETH")
+            self.assertIn(app.query_params["atlas_crypto"], ("ETH", ["ETH"]))
+            app.selectbox(key="oracle_performance_view").set_value("Settings").run()
+            self.assertFalse(list(app.exception))
+            self.assertEqual(app.selectbox(key="oracle_performance_view").value, "Settings")
+            self.assertTrue(any("Oracle settings" in h.value for h in app.header))
+            app.selectbox(key="oracle_performance_view").set_value("Live Probability Engine").run()
+            self.assertFalse(list(app.exception))
+            self.assertEqual(app.selectbox(key="oracle_asset").value, "ETH")
+            self.assertTrue(any("Active contract unavailable" in i.value for i in app.info))
+
     def test_mobile_styles_loaded(self):
         from atlas_mobile import MOBILE_CSS
         self.assertIn("min-height: 44px",MOBILE_CSS)
+        self.assertIn("touch-action: manipulation", MOBILE_CSS)
+        self.assertIn("st-key-oracle_navigation", MOBILE_CSS)
         self.assertIn("repeat(3, minmax(0, 1fr))",MOBILE_CSS)
         self.assertIn("safe-area-inset-bottom",MOBILE_CSS)
         with patch("market_data.quote",side_effect=sample_quote), patch("urllib.request.urlopen",side_effect=OSError("offline")), patch("live_ui.snapshot",return_value=(None,"offline")):

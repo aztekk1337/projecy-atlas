@@ -51,12 +51,12 @@ def finance_panel():
         return
     groups = list(dict.fromkeys(row.group for row in rows))
     group = st.selectbox("Finance category", groups, index=selection("atlas_finance_group", groups),
-                         key="atlas_finance_group_widget", on_change=remember_choice,
+                         key="atlas_finance_group_widget", filter_mode=None, on_change=remember_choice,
                          args=("atlas_finance_group", "atlas_finance_group_widget"))
     by_ticker = {row.ticker: row for row in rows if row.group == group}
     tickers = list(by_ticker)
     chosen = st.selectbox("Finance series", tickers, index=selection("atlas_finance", tickers),
-                          format_func=lambda ticker: by_ticker[ticker].title, key="atlas_finance_series_widget",
+                          format_func=lambda ticker: by_ticker[ticker].title, key="atlas_finance_series_widget", filter_mode=None,
                           on_change=remember_choice, args=("atlas_finance", "atlas_finance_series_widget"))
     series = by_ticker[chosen]
     selected_finance(series)
@@ -89,7 +89,7 @@ def additional_crypto_panel():
         st.caption("No additional 15-minute crypto series returned.")
         return
     ticker = st.selectbox("Additional series", list(additional), format_func=lambda key: additional[key].title,
-                          key="atlas_additional_crypto")
+                          key="atlas_additional_crypto", filter_mode=None)
     selected_finance(additional[ticker])
 
 
@@ -135,7 +135,7 @@ def selected_finance(series):
             st.caption("Official series sources · " + ", ".join(series.sources))
         return
     by_ticker = {row["ticker"]: row for row in active}
-    selected = (st.selectbox("Active contract", list(by_ticker), key=f"finance-contract:{series.ticker}")
+    selected = (st.selectbox("Active contract", list(by_ticker), key=f"finance-contract:{series.ticker}", filter_mode=None)
                 if len(active) > 1 else active[0]["ticker"])
     current = by_ticker[selected]
     status = quote_status(current, now)

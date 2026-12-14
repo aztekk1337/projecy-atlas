@@ -68,7 +68,7 @@ def oracle_panel(production=False):
     if production:
         production_panel()
         return
-    st.selectbox("Market", ASSETS, key="oracle_asset")
+    st.selectbox("Market", ASSETS, key="oracle_asset", filter_mode=None)
     with st.expander("Oracle information"):
         st.caption("15-minute Coinbase direction research and read-only Kalshi contract quotes.")
         demo = st.toggle("Show illustrative demo values", value=False, key="oracle_demo")
@@ -141,16 +141,19 @@ def production_panel():
                 live_intel_panel()
         return
 
-    market_control, view_control = st.columns([1, 2], gap="small")
-    market_control.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
-                             on_change=remember_choice, args=("atlas_crypto", "oracle_asset"))
-    asset = st.session_state.oracle_asset
-    if st.session_state.pop("atlas_reset_crypto_view", False):
-        st.session_state["oracle_performance_view"] = "Live Probability Engine"
-    page = view_control.selectbox("Oracle view", [
-        "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
-        "Model Performance", "Test Lab", "Live Intel", "System Health", "Settings",
-    ], key="oracle_performance_view")
+    # Fixed-choice, noneditable selects avoid keyboard/AutoFill taking the first
+    # tap on iOS. Keep navigation outside the one-second chart fragment.
+    with st.container(key="oracle_navigation"):
+        market_control, view_control = st.columns([1, 2], gap="small")
+        market_control.selectbox("Market", ASSETS, key="oracle_asset", index=selection("atlas_crypto", ASSETS),
+                                 filter_mode=None, on_change=remember_choice, args=("atlas_crypto", "oracle_asset"))
+        asset = st.session_state.oracle_asset
+        if st.session_state.pop("atlas_reset_crypto_view", False):
+            st.session_state["oracle_performance_view"] = "Live Probability Engine"
+        page = view_control.selectbox("Oracle view", [
+            "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
+            "Model Performance", "Test Lab", "Live Intel", "System Health", "Settings",
+        ], key="oracle_performance_view", filter_mode=None)
     if page in ("Prediction History", "Model Performance", "System Health"):
         from atlas_scheduled_ui import scheduled_panel
 
