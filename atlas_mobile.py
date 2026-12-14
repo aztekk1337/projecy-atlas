@@ -55,7 +55,25 @@ MOBILE_CSS = """
     }
     [data-baseweb="input"] input, [data-baseweb="select"] input,
     [data-baseweb="select"] [role="combobox"], textarea { font-size: 16px !important; }
-    [data-baseweb="input"], [data-baseweb="select"] > div { min-height: 44px; }
+    [data-baseweb="input"], [data-baseweb="select"] > div { min-height: 48px; }
+    [data-baseweb="select"] [role="combobox"],
+    [data-baseweb="select"] > div, [role="listbox"] [role="option"] {
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: rgba(243, 75, 101, .18);
+    }
+    [role="listbox"] [role="option"] { min-height: 44px; }
+    [role="listbox"] { overscroll-behavior: contain; }
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+    }
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child {
+        flex: 0 1 30% !important;
+    }
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+        flex: 1 1 0 !important;
+    }
+    .st-key-oracle_navigation [data-baseweb="select"] { min-width: 0; }
+
     [data-testid="stRadio"] label, [data-testid="stCheckbox"] label,
     [data-testid="stToggle"] label { min-height: 44px; align-items: center; }
     .st-key-atlas_module [role="radiogroup"] {
@@ -80,6 +98,13 @@ MOBILE_CSS = """
         flex-basis: 100% !important;
     }
     .st-key-atlas_module [role="radiogroup"] label { gap: 2px; }
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap !important;
+    }
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:first-child,
+    .st-key-oracle_navigation [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:last-child {
+        flex: 1 1 100% !important;
+    }
 }
 </style>
 """
