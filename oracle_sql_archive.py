@@ -30,6 +30,7 @@ JOURNALS = (
     "kalshi-coinbase-research.jsonl", "btc-pick-contracts.jsonl", "btc-locked-picks.jsonl",
     "confirmed-btc-contracts.jsonl", "confirmed-btc-calls.jsonl", "quant-shadow-forecasts.jsonl",
     "quant-shadow-coverage.jsonl", "quant-book-samples.jsonl",
+    "confirmed-btc-decisions.jsonl", "btc-scalp-entries.jsonl", "btc-scalp-exits.jsonl",
 )
 
 
@@ -74,6 +75,36 @@ class SqlArchive:
                     "settlement": settlement["data"] if settlement else None}
         except psycopg.Error:
             raise OSError("PostgreSQL live archive unavailable") from None
+
+    def record_decision(self, key, data):
+        """Idempotent minute aggregate, without replaying the growing journal."""
+        try:
+            with psycopg.connect(self.dsn, connect_timeout=3, prepare_threshold=None) as db:
+                db.execute("SET LOCAL statement_timeout = '3s'")
+                db.execute("""INSERT INTO oracle_contract_journal (journal, entry_id, data)
+                    VALUES ('confirmed-btc-decisions.jsonl', %s, %s) ON CONFLICT DO NOTHING""", (key, Jsonb(data)))
+        except psycopg.Error:
+            raise OSError("PostgreSQL decision log unavailable") from None
+
+    def experiment_view(self):
+        """Only recent research rows, without replaying growing decision logs."""
+        try:
+            with psycopg.connect(self.dsn, connect_timeout=3, row_factory=dict_row, prepare_threshold=None) as db:
+                db.execute("SET LOCAL statement_timeout = '3s'")
+                decisions = db.execute("""
+                    SELECT data FROM oracle_contract_journal
+                    WHERE journal='confirmed-btc-decisions.jsonl' ORDER BY seq DESC LIMIT 2880
+                """).fetchall()
+                trades = db.execute("""
+                    WITH recent AS (SELECT entry_id, data FROM oracle_contract_journal
+                        WHERE journal='btc-scalp-entries.jsonl' ORDER BY seq DESC LIMIT 192)
+                    SELECT e.data AS entry, x.data AS exit, s.data AS settlement FROM recent e
+                    LEFT JOIN oracle_contract_journal x ON x.journal='btc-scalp-exits.jsonl' AND x.entry_id=e.entry_id
+                    LEFT JOIN oracle_contract_journal s ON s.journal='kalshi-settlements.jsonl' AND s.entry_id=e.entry_id
+                """).fetchall()
+            return [row["data"] for row in decisions], trades
+        except psycopg.Error:
+            raise OSError("PostgreSQL experiment archive unavailable") from None
 
     def status(self):
         try:
@@ -144,6 +175,10 @@ class SqlJournal:
         if not importing:
             if self.name == "confirmed-btc-calls.jsonl":
                 deadline = utc(data["close"]) - timedelta(minutes=5)
+            elif self.name == "btc-scalp-entries.jsonl":
+                deadline = utc(data["close"]) - timedelta(seconds=75)
+            elif self.name == "btc-scalp-exits.jsonl":
+                deadline = utc(data["close"])
             elif self.name == "btc-locked-picks.jsonl":
                 deadline = utc(data["close"]) - timedelta(minutes=5) + timedelta(seconds=15)
             elif self.name in ("kalshi-forecasts.jsonl", "quant-shadow-forecasts.jsonl", "kalshi-coinbase-research.jsonl"):

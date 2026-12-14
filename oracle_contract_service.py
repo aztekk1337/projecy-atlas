@@ -36,6 +36,10 @@ class ContractArchive:
         self.resolve_offset = 0
         self.btc_picks = BtcPicks(root)
         self.confirmed_calls = ConfirmedCalls(root)
+        from oracle_decision_log import DecisionLog
+        from oracle_scalp_research import ScalpResearch
+        self.decision_log = DecisionLog(root)
+        self.scalp = ScalpResearch(root)
 
     def inputs(self, terms, now, fields):
         key = f"{terms.ticker}:{int(fields[0] // 10)}"
@@ -54,7 +58,7 @@ class ContractArchive:
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
         candidates = {}
-        for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(), *shadow, *self.experiments.values(), *self.samples.values()):
+        for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(), *self.scalp.entries.values(), *shadow, *self.experiments.values(), *self.samples.values()):
             if now >= utc(row["close"]):
                 candidates[row["ticker"]] = row
         done = {row["ticker"] for row in self.settlements.values()}
@@ -244,12 +248,29 @@ class ContractWorker:
                 if terms:
                     ticks = (self.market.reference_ticks(terms.index, now)
                              if terms.opened + MIN_OBSERVATION <= now < terms.closes - CUTOFF else ())
-                    self.archive.confirmed_calls.observe(terms, ticks, quote, now)
+                    reason = self.archive.confirmed_calls.observe(terms, ticks, quote, now)
+                    self.archive.decision_log.sample(terms.ticker, now, reason)
                 else:
                     self.archive.confirmed_calls.streak = None
+                    self.archive.decision_log.sample(None, now, "No verified BTC contract")
             except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
                 self.archive.confirmed_calls.streak = None
+                self.archive.decision_log.sample(None, utc_now(), "Collector or storage error")
                 print(f"Oracle confirmed call: {type(error).__name__}", flush=True)
+            time.sleep(1)
+
+    def run_scalp(self):
+        # Shared research ledger, independent of the browser and strict locks.
+        while True:
+            try:
+                now = utc_now()
+                quote = self.market.view("BTC", now.timestamp())
+                terms = official_terms("BTC", quote.get("contract"))
+                ticks = self.market.reference_ticks(terms.index, now) if terms and (terms.closes - now).total_seconds() <= 300 else ()
+                self.archive.scalp.observe(terms, ticks, quote, now)
+            except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as error:
+                self.archive.scalp.streak = self.archive.scalp.reverse = None
+                print(f"Oracle scalp research: {type(error).__name__}", flush=True)
             time.sleep(1)
 
     def run(self):
@@ -299,4 +320,7 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None, ledger=No
     if quant:
         supervise_worker("oracle-btc-picks", worker.run_btc_picks)
     supervise_worker("oracle-confirmed-calls", worker.run_confirmed_calls)
+    supervise_worker("oracle-decision-log", worker.archive.decision_log.run)
+    if str(get("ATLAS_ORACLE_SCALP_ENABLED", "true")).strip().lower() == "true":
+        supervise_worker("oracle-scalp-research", worker.run_scalp)
     return worker

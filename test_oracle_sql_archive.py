@@ -95,3 +95,19 @@ class SqlArchiveTests(TestCase):
         self.assertEqual(row["settlement"]["result"], "yes")
         self.assertEqual(snapshot["settlement"]["result"], "yes")
         self.assertIsNone(snapshot["opening"])
+
+    def test_shadow_archive_bounded_view_and_deadline(self):
+        now = datetime.now(timezone.utc)
+        decision = {"ticker": self.key, "minute": int(now.timestamp()//60), "counts": {"Eligible": 2}}
+        self.root.record_decision(self.key, decision)
+        self.root.record_decision(self.key, {**decision, "counts": {"Different": 10}})
+        entries = self.root.journal("btc-scalp-entries.jsonl")
+        exits = self.root.journal("btc-scalp-exits.jsonl")
+        entry = {"ticker": self.key, "close": now + timedelta(minutes=3), "pick": "YES"}
+        self.assertTrue(entries.put(self.key, entry))
+        self.assertFalse(entries.put(self.key+"late", {**entry, "close": now+timedelta(seconds=30)}))
+        self.assertTrue(exits.put(self.key, {**entry, "reason": "take profit"}))
+        self.assertFalse(exits.put(self.key+"expired", {**entry, "close": now-timedelta(seconds=1)}))
+        decisions, trades = self.root.experiment_view()
+        self.assertEqual(next(r["counts"] for r in decisions if r["ticker"]==self.key), {"Eligible": 2})
+        self.assertEqual(next(r["exit"]["reason"] for r in trades if r["entry"]["ticker"]==self.key), "take profit")

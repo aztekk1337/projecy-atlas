@@ -363,6 +363,9 @@ def kalshi_performance(asset, now, view=None):
         from oracle_confirmed_ui import confirmed_history
 
         confirmed_history(confirmed_rows)
+        if root and view == "Prediction History":
+            from oracle_experiment_ui import experiment_panel
+            experiment_panel(root, confirmed_rows, now)
         render_btc_picks(btc_rows, now, btc_checkpoints)
     frame = contract_rows_frame(records, outcomes, asset, now, experimental=experimental)
     if experimental and not frame.empty:
