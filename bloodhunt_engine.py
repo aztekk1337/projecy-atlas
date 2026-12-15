@@ -43,11 +43,11 @@ def check(p,q):
         return False
     return abs(q["price"]/p["price"]-1)<=.10 and numeric(q.get("liquidity")) and q["liquidity"]>=MIN_LIQUIDITY and numeric(q.get("sells")) and q["sells"]>=MIN_SELLS
 
-def step(state,pools,lookup,now=None):
+def step(state,pools,lookup,now=None,*,screen_pool=screen,min_interval=MIN_INTERVAL):
     now=now or datetime.now(timezone.utc)
     if state["last_scan"]:
         last=datetime.fromisoformat(state["last_scan"])
-        if (now-last).total_seconds()<MIN_INTERVAL:
+        if (now-last).total_seconds()<min_interval:
             return ["Skipped duplicate/early scan"]
     decisions=[]
     exited=set()
@@ -78,7 +78,7 @@ def step(state,pools,lookup,now=None):
             break
         key=p["id"]
         identity=(p["network"],p["token"])
-        if key in state["positions"] or key in exited or identity in held_tokens or screen(p)!="Candidate":
+        if key in state["positions"] or key in exited or identity in held_tokens or screen_pool(p)!="Candidate":
             continue
         checked+=1
         q=lookup(p)

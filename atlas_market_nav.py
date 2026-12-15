@@ -3,7 +3,8 @@
 import streamlit as st
 
 MARKETS = (("crypto", "Crypto", ":material/currency_bitcoin:"),
-           ("finance", "Finance", ":material/monitoring:"))
+           ("finance", "Finance", ":material/monitoring:"),
+           ("fomo", "FOMO Radar", ":material/radar:"))
 
 NAV_CSS = """
 <style>
@@ -30,7 +31,7 @@ NAV_CSS = """
 
 
 def category_value(value):
-    return value if value in {"crypto", "finance"} else "crypto"
+    return value if value in {item[0] for item in MARKETS} else "crypto"
 
 
 def change_market(name):
@@ -45,11 +46,12 @@ def market_sidebar():
         with st.container(key="atlas_icon_rail" if compact else "atlas_nav_expanded"):
             if not compact:
                 st.markdown("### Markets")
-                st.caption("Kalshi · 15-minute contracts")
+                st.caption("Kalshi contracts & DEX research")
             for slug, name, icon in MARKETS:
                 # Material syntax supplies an icon without decorative text in rail mode.
                 st.button(icon if compact else name, icon=None if compact else icon,
-                             help=f"{name} 15-minute markets", key=f"atlas_nav_{slug}",
+                             help="Solana pools · paper only" if slug == "fomo" else f"{name} 15-minute markets",
+                             key=f"atlas_nav_{slug}",
                              type="primary" if category == slug else "secondary", width="stretch",
                              on_click=change_market, args=(slug,))
             if st.button(":material/chevron_right:" if compact else "Collapse navigation",

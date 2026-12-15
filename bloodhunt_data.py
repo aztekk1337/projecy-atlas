@@ -17,9 +17,9 @@ def number(value):
     except (ValueError, TypeError, OverflowError):
         return None
 
-def get(url):
+def get(url, timeout=12):
     req = Request(url, headers={"Accept":"application/json", "User-Agent":"AtlasBloodhunt/1.0"})
-    with urlopen(req, timeout=12) as response:
+    with urlopen(req, timeout=timeout) as response:
         return json.loads(response.read(2_000_000))
 
 def address_equal(network, a, b):
@@ -65,12 +65,12 @@ def discovery():
             errors.append(endpoint+": "+type(exc).__name__)
     return sorted(pools.values(),key=lambda p: p["liquidity"] or 0,reverse=True), errors
 
-def dex_quote(pool):
+def dex_quote(pool, *, timeout=12):
     """Check identity, USD price and liquidity using a second public provider."""
     try:
         network = pool["network"]
         address = pool["address"]
-        response = get(DEX+"/"+NETWORKS[network]+"/"+quote(address,safe=""))
+        response = get(DEX+"/"+NETWORKS[network]+"/"+quote(address,safe=""), timeout=timeout)
         for p in response.get("pairs") or []:
             if p.get("chainId") != NETWORKS[network] or not address_equal(network,p.get("pairAddress"),address):
                 continue
@@ -81,7 +81,10 @@ def dex_quote(pool):
             sells = number((p.get("txns") or {}).get("h1",{}).get("sells"))
             if price is None or price <= 0 or liquidity is None or liquidity < 0:
                 return None
-            return {"price":price,"liquidity":liquidity,"sells":sells,"observed":datetime.now(timezone.utc).isoformat()}
+            return {"price":price,"liquidity":liquidity,"sells":sells,
+                    "sells_m5":number(((p.get("txns") or {}).get("m5") or {}).get("sells")),
+                    "move_m5":number((p.get("priceChange") or {}).get("m5")),
+                    "observed":datetime.now(timezone.utc).isoformat()}
     except Exception:
         pass
     return None
