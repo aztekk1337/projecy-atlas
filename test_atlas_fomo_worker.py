@@ -25,6 +25,28 @@ class WorkerTests(TestCase):
         self.config = {"ATLAS_FOMO_DATA_DIR": tmp.name}
         self.store = worker.Checkpoint(self.config.get)
 
+    def test_oracle_quota_exhaustion_cannot_stop_fomo_or_spend_oracle_operations(self):
+        config = {"ATLAS_ORACLE_DATABASE_URL": "postgresql://unused.invalid/db",
+                  "ATLAS_ORACLE_MANAGED_SCHEMA": "true"}
+        with patch("atlas_fomo_worker.Path.home", return_value=self.store.path.parent), \
+             patch("psycopg.connect", side_effect=AssertionError("unexpected Oracle query")) as connect:
+            first = worker.Checkpoint(config.get)
+            self.assertIn("Temporary", first.label)
+            self.assertEqual(scan(first)["cash"], 45)
+            restored = worker.Checkpoint(config.get)
+            second = scan(restored, NOW + MINUTE, price=.02)
+            self.assertEqual(second["scans"], 2)
+            self.assertEqual(second["history"][-1]["side"], "SELL")
+            connect.assert_not_called()
+
+    def test_configured_fomo_db_failure_does_not_switch_balances(self):
+        config = dict(self.config, ATLAS_FOMO_DATABASE_URL="postgresql://dedicated.invalid/db")
+        store = worker.Checkpoint(config.get)
+        with patch("psycopg.connect", side_effect=OSError("offline")):
+            with self.assertRaises(OSError):
+                scan(store)
+        self.assertFalse(store.path.exists())
+
     def test_no_browser_restart_quote_outage_exit_and_duplicate_mint(self):
         first = scan(self.store)
         self.assertEqual(first["cash"], 45)
