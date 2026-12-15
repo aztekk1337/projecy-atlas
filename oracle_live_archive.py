@@ -6,7 +6,7 @@ import time
 
 
 class LiveArchiveCache:
-    def __init__(self, refresh=2, max_age=8, retry=10, capacity=12):
+    def __init__(self, refresh=90, max_age=100, retry=30, capacity=12):
         self.refresh, self.max_age, self.retry, self.capacity = refresh, max_age, retry, capacity
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="atlas-live-archive")
         self.lock = Lock()

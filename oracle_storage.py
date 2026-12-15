@@ -4,6 +4,7 @@ import os
 
 from oracle_jsonl import JsonlForecastLog
 from oracle_log import ForecastLog
+from oracle_quota import quota_exceeded
 
 DATA_DIR = "ATLAS_ORACLE_DATA_DIR"
 DATABASE = "ATLAS_ORACLE_DATABASE_URL"
@@ -30,6 +31,9 @@ def open_ledger(config, initialize=None):
 def storage_problem(error):
     """Explain operator actions without exposing paths, credentials or database DSNs."""
     import errno
+
+    if quota_exceeded(error):
+        return "Prisma operation limit reached. Saved history remains intact; new records are paused until access is restored."
 
     if isinstance(error, OSError):
         messages = {errno.EACCES: "Storage permission denied. Grant the service user write access.",
