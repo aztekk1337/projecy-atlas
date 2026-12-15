@@ -16,6 +16,9 @@ services:
     volumes:
       - atlas-data:/var/lib/atlas
     environment:
+      ATLAS_FOMO_MODE: ${ATLAS_FOMO_MODE:-embedded}
+      ATLAS_FOMO_AUTO: ${ATLAS_FOMO_AUTO:-true}
+      ATLAS_FOMO_DATABASE_URL: ${ATLAS_FOMO_DATABASE_URL:-}
       ATLAS_LEVIATHAN_SHADOW: ${ATLAS_LEVIATHAN_SHADOW:-false}
       ATLAS_LIVE_INTEL_AUTHORIZED: ${ATLAS_LIVE_INTEL_AUTHORIZED:-false}
       ATLAS_MICROFLOW_SHADOW: ${ATLAS_MICROFLOW_SHADOW:-false}
@@ -35,6 +38,19 @@ services:
       ATLAS_KALSHI_AUTHORIZED: ${ATLAS_KALSHI_AUTHORIZED:-false}
       ATLAS_KALSHI_KEY_ID: ${ATLAS_KALSHI_KEY_ID:-}
       ATLAS_KALSHI_PRIVATE_KEY: ${ATLAS_KALSHI_PRIVATE_KEY:-}
+  fomo-worker:
+    profiles: ["fomo"]
+    build: .
+    restart: unless-stopped
+    command: ["python", "-m", "atlas_fomo_worker"]
+    volumes:
+      - atlas-data:/var/lib/atlas
+    environment:
+      ATLAS_FOMO_AUTO: ${ATLAS_FOMO_AUTO:-true}
+      ATLAS_FOMO_DATABASE_URL: ${ATLAS_FOMO_DATABASE_URL:-}
+      ATLAS_ORACLE_DATA_DIR: ${ATLAS_ORACLE_DATA_DIR-/var/lib/atlas}
+      ATLAS_ORACLE_DATABASE_URL: ${ATLAS_ORACLE_DATABASE_URL:-}
+      ATLAS_ORACLE_MANAGED_SCHEMA: "true"
   oracle-collector:
     profiles: ["collector"]
     build: .
