@@ -88,7 +88,7 @@ def backtest(report, product):
                            f"oracle-{product}-backtest.csv", "text/csv")
 
 
-@st.cache_data(ttl=2, max_entries=24, show_spinner=False)
+@st.cache_data(ttl=60, max_entries=24, show_spinner=False)
 def ledger_history(config, asset, _log):
     return _log.history(asset, utc_now() - 180 * MINUTE)
 

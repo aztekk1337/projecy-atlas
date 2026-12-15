@@ -96,6 +96,24 @@ class SqlArchiveTests(TestCase):
         self.assertEqual(snapshot["settlement"]["result"], "yes")
         self.assertIsNone(snapshot["opening"])
 
+    def test_compact_sample_replays_and_forecast_only_contract_remains_settleable(self):
+        from oracle_contract_data import official_terms
+        from test_oracle_contract import market
+        now = datetime.now(timezone.utc)
+        raw = market(now - timedelta(hours=1))
+        raw["ticker"] = self.key
+        terms = official_terms("BTC", raw)
+        key = self.key + ":compact-v1"
+        self.root.record_sample(key, {"ticker": key, "close": now + timedelta(hours=1)})
+        self.root.record_sample(key, {"ticker": key, "close": now + timedelta(hours=2)})
+        journal = self.root.journal("kalshi-inputs.jsonl")
+        journal.values()
+        self.assertEqual(journal.entries[key]["close"], (now + timedelta(hours=1)).isoformat())
+        forecasts = self.root.journal("kalshi-forecasts.jsonl")
+        with forecasts.open() as db:
+            forecasts.append(db, self.key + ":5m", terms.as_record(), importing=True)
+        self.assertIn(self.key, [row["ticker"] for row in self.root.pending_settlements(now)])
+
     def test_shadow_archive_bounded_view_and_deadline(self):
         now = datetime.now(timezone.utc)
         decision = {"ticker": self.key, "minute": int(now.timestamp()//60), "counts": {"Eligible": 2}}

@@ -93,7 +93,7 @@ def run_forever(log, feed):
                     log.failure(asset, utc_now().floor("min"), "Recording", reason)
                 except (psycopg.Error, OSError, ValueError):
                     pass  # The sanitized failure is already present in process logs.
-        if time.monotonic() - last_heartbeat >= 10:
+        if feed is not None and time.monotonic() - last_heartbeat >= 60:
             try:
                 log.heartbeat(worker_id, started_at, healthy)
             except (psycopg.Error, OSError, ValueError) as exc:

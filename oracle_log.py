@@ -1,10 +1,11 @@
 """Append-only PostgreSQL ledger for forecasts issued before their target time."""
 
+from contextlib import contextmanager
 import os
 
-import psycopg
 from psycopg.rows import dict_row
 from oracle_sql_archive import SCHEMA as CONTRACT_SCHEMA
+from oracle_quota import oracle_connect
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS oracle_live_forecasts (
@@ -76,7 +77,7 @@ class ForecastLog:
                 db.execute(CONTRACT_SCHEMA)
 
     def heartbeat(self, worker_id, started_at, successful_assets):
-        with self.connect() as db:
+        with oracle_connect(self.dsn, connect_timeout=5, autocommit=True) as db:
             db.execute(
                 """INSERT INTO oracle_collector_health
                        (worker_id, started_at, heartbeat_at, successful_assets)
@@ -103,15 +104,12 @@ class ForecastLog:
             ).fetchall()
             return workers, activity
 
+    @contextmanager
     def connect(self):
-        db = psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row, prepare_threshold=None)
-        try:
+        with oracle_connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
             db.execute("SET LOCAL statement_timeout = '5s'")
             db.execute("SET LOCAL TIME ZONE 'UTC'")
-        except BaseException:
-            db.close()
-            raise
-        return db
+            yield db
 
     def save(self, asset, model):
         values = (asset, model["at"], model["target"], model["version"], model["p_up"],

@@ -5,8 +5,8 @@ from datetime import timedelta
 import os
 import time
 import socket
-from oracle_sql_archive import SqlArchive, journal
 from urllib.error import HTTPError
+from oracle_sql_archive import SqlArchive, journal
 
 from market_streams import decimal, retry_after
 from oracle_btc_pick import BtcPicks, in_lock_window
@@ -15,6 +15,9 @@ from oracle_contract_data import official_terms, settlement
 from oracle_contract_model import CHECKPOINTS, checkpoint, features, train
 from oracle_feed import ASSETS
 from oracle_jsonl import utc, utc_now
+
+SQL_SETTLEMENT_INTERVAL = 180
+SQL_HEARTBEAT_INTERVAL = 60
 
 
 def verified_settlement(candidate, result, now):
@@ -29,11 +32,13 @@ def verified_settlement(candidate, result, now):
 
 class ContractArchive:
     def __init__(self, root):
+        self.sql = root if isinstance(root, SqlArchive) else None
         self.samples = journal(root, "kalshi-inputs.jsonl")
         self.settlements = journal(root, "kalshi-settlements.jsonl")
         self.forecasts = journal(root, "kalshi-forecasts.jsonl")
         self.experiments = journal(root, "kalshi-coinbase-research.jsonl")
         self.resolve_offset = 0
+        self.sampled = {}
         self.btc_picks = BtcPicks(root)
         self.confirmed_calls = ConfirmedCalls(root)
         from oracle_decision_log import DecisionLog
@@ -42,9 +47,18 @@ class ContractArchive:
         self.scalp = ScalpResearch(root)
 
     def inputs(self, terms, now, fields):
-        key = f"{terms.ticker}:{int(fields[0] // 10)}"
-        self.samples.put(key, {**terms.as_record(), "as_of": now, "features": fields,
-                               "source": "Authorized CF Benchmarks + Kalshi ticker"})
+        data = {**terms.as_record(), "as_of": now, "features": fields,
+                "source": "Authorized CF Benchmarks + Kalshi ticker"}
+        if self.sql:
+            # One optional training row per contract. Rotate the sampling phase
+            # so the retained observations aren't all from the same horizon.
+            slot = int(terms.closes.timestamp() // 900) % len(CHECKPOINTS)
+            if self.sampled.get(terms.asset) == terms.ticker or checkpoint(fields[0]) != CHECKPOINTS[slot]:
+                return
+            self.sql.record_sample(f"{terms.ticker}:compact-v1", data)
+            self.sampled[terms.asset] = terms.ticker
+        else:
+            self.samples.put(f"{terms.ticker}:{int(fields[0] // 10)}", data)
 
     def save_forecast(self, terms, now, fields, model, probability):
         level = checkpoint(fields[0])
@@ -57,12 +71,18 @@ class ContractArchive:
         return key if inserted else None
 
     def resolve(self, now, get_settlement=settlement, limit=4, shadow=()):
-        candidates = {}
-        for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(), *self.scalp.entries.values(), *shadow, *self.experiments.values(), *self.samples.values()):
-            if now >= utc(row["close"]):
-                candidates[row["ticker"]] = row
-        done = {row["ticker"] for row in self.settlements.values()}
-        pending = sorted(set(candidates) - done, key=lambda key: candidates[key]["close"])
+        if self.sql:
+            candidates = {row["ticker"]: row for row in self.sql.pending_settlements(now)}
+            pending = list(candidates)
+        else:
+            candidates = {}
+            for row in (*self.btc_picks.contracts.values(), *self.confirmed_calls.contracts.values(),
+                        *self.scalp.entries.values(), *shadow, *self.experiments.values(),
+                        *self.samples.values(), *self.forecasts.values()):
+                if now >= utc(row["close"]):
+                    candidates[row["ticker"]] = row
+            done = {row["ticker"] for row in self.settlements.values()}
+            pending = sorted(set(candidates) - done, key=lambda key: candidates[key]["close"])
         if not pending:
             return
         offset = self.resolve_offset % len(pending)
@@ -106,7 +126,7 @@ def publishable(archive, terms, ticks, quote, now, model):
     vector = features(terms, ticks, quote.get("volume_observation"), now)
     if vector is None:
         return None, None
-    if archive:
+    if archive and not archive.sql:
         archive.inputs(terms, now, vector)
     p = model.probability(vector) if model else None
     identity = archive.save_forecast(terms, now, vector, model, p) if archive and p is not None else None
@@ -135,19 +155,27 @@ class ContractWorker:
 
     def cycle(self, now):
         if time.monotonic() >= self.resolve_at:
-            self.resolve_at = time.monotonic() + 60
+            self.resolve_at = time.monotonic() + (SQL_SETTLEMENT_INTERVAL if self.archive.sql else 60)
             try:
-                self.archive.resolve(now, shadow=self.quant.forecasts.values() if self.quant else ())
-            except HTTPError as exc:
-                if exc.code == 429:
+                self.archive.resolve(now, limit=12 if self.archive.sql else 4,
+                                     shadow=self.quant.forecasts.values() if self.quant and not self.archive.sql else ())
+            except OSError as exc:
+                if not isinstance(exc, HTTPError):
+                    print(f"Oracle contract settlement storage: {type(exc).__name__}", flush=True)
+                elif exc.code == 429:
                     self.resolve_at = time.monotonic() + retry_after(
                         exc.headers.get("Retry-After") if exc.headers else None
                     )
-                print(f"Oracle contract settlement HTTP {exc.code}", flush=True)
+                if isinstance(exc, HTTPError):
+                    print(f"Oracle contract settlement HTTP {exc.code}", flush=True)
         if time.monotonic() >= self.retrain_at:
-            examples, outcomes = self.archive.samples.values(), self.archive.settled()
-            self.models = {asset: train(examples, outcomes, asset) for asset in ASSETS}
             self.retrain_at = time.monotonic() + 300
+            try:
+                examples, outcomes = self.archive.samples.values(), self.archive.settled()
+            except OSError:
+                print("Oracle model refresh: archive unavailable", flush=True)
+            else:
+                self.models = {asset: train(examples, outcomes, asset) for asset in ASSETS}
         for asset in ASSETS:
             quote = self.market.view(asset, now.timestamp())
             terms = official_terms(asset, quote.get("contract"))
@@ -192,9 +220,12 @@ class ContractWorker:
             if vector is not None:
                 self.last_fresh[asset] = now
             if self.last_sample.get(asset) != bucket and vector is not None:
-                self.archive.inputs(terms, now, vector)
                 if estimate is not None:
                     self.archive.save_forecast(terms, now, vector, model, estimate)
+                try:
+                    self.archive.inputs(terms, now, vector)
+                except OSError:
+                    print(f"Oracle training sample {asset}: archive unavailable", flush=True)
                 self.last_sample[asset] = bucket
             if self.quant:
                 try:
@@ -278,10 +309,10 @@ class ContractWorker:
             try:
                 now = utc_now()
                 self.cycle(now)
-                if self.ledger and time.monotonic() - self.heartbeat_at >= 10:
+                if self.ledger and time.monotonic() - self.heartbeat_at >= SQL_HEARTBEAT_INTERVAL:
+                    self.heartbeat_at = time.monotonic()
                     healthy = sum(0 <= (now - at).total_seconds() < 20 for at in self.last_fresh.values())
                     self.ledger.heartbeat(self.worker_id, self.started_at, healthy)
-                    self.heartbeat_at = time.monotonic()
             except (OSError, ValueError, TypeError) as error:
                 print(f"Oracle contract worker: {type(error).__name__}", flush=True)
             time.sleep(1)

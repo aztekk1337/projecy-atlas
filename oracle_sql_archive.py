@@ -8,6 +8,7 @@ from threading import RLock
 import time
 
 import psycopg
+from oracle_quota import archive_error, oracle_connect
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -33,6 +34,12 @@ JOURNALS = (
     "confirmed-btc-decisions.jsonl", "btc-scalp-entries.jsonl", "btc-scalp-exits.jsonl",
 )
 
+SETTLEMENT_SOURCES = (
+    "btc-pick-contracts.jsonl", "confirmed-btc-contracts.jsonl", "confirmed-btc-calls.jsonl",
+    "btc-scalp-entries.jsonl", "quant-shadow-forecasts.jsonl", "kalshi-coinbase-research.jsonl",
+    "kalshi-inputs.jsonl", "kalshi-forecasts.jsonl",
+)
+
 
 @dataclass(frozen=True)
 class SqlArchive:
@@ -43,10 +50,9 @@ class SqlArchive:
         return SqlJournal(self.dsn, name)
 
     def live_view(self, ticker, version):
-        """One bounded, read-only query; no writer lock or full journal replay."""
+        """One bounded query shared by chart sessions; no mutation or writer lock."""
         try:
-            with psycopg.connect(self.dsn, connect_timeout=3, row_factory=dict_row, prepare_threshold=None) as db:
-                db.execute("SET LOCAL statement_timeout = '2s'")
+            with oracle_connect(self.dsn, connect_timeout=3, row_factory=dict_row, autocommit=True) as db:
                 rows = db.execute("""
                     WITH recent AS (
                         SELECT entry_id, data FROM oracle_contract_journal
@@ -57,39 +63,73 @@ class SqlArchive:
                         UNION
                         SELECT entry_id, data FROM oracle_contract_journal
                         WHERE journal='confirmed-btc-contracts.jsonl' AND entry_id=%s
+                    ), live AS (
+                        SELECT (SELECT data FROM oracle_contract_journal
+                                WHERE journal='quant-shadow-forecasts.jsonl' AND entry_id=%s) AS opening,
+                               (SELECT data FROM oracle_contract_journal
+                                WHERE journal='kalshi-settlements.jsonl' AND entry_id=%s) AS current_settlement
                     )
-                    SELECT c.data AS contract, p.data AS call, s.data AS settlement
-                    FROM selected c
+                    SELECT c.data AS contract, p.data AS call, s.data AS settlement,
+                           live.opening, live.current_settlement
+                    FROM live LEFT JOIN selected c ON TRUE
                     LEFT JOIN oracle_contract_journal p ON p.journal='confirmed-btc-calls.jsonl' AND p.entry_id=c.entry_id
                     LEFT JOIN oracle_contract_journal s ON s.journal='kalshi-settlements.jsonl' AND s.entry_id=c.entry_id
-                """, (ticker,)).fetchall()
-                opening = db.execute("""
-                    SELECT data FROM oracle_contract_journal
-                    WHERE journal='quant-shadow-forecasts.jsonl' AND entry_id=%s
-                """, (f"{ticker}:15m:{version}",)).fetchone()
-                settlement = db.execute("""
-                    SELECT data FROM oracle_contract_journal
-                    WHERE journal='kalshi-settlements.jsonl' AND entry_id=%s
-                """, (ticker,)).fetchone()
-            return {"contracts": rows, "opening": opening["data"] if opening else None,
-                    "settlement": settlement["data"] if settlement else None}
-        except psycopg.Error:
-            raise OSError("PostgreSQL live archive unavailable") from None
+                """, (ticker, f"{ticker}:15m:{version}", ticker)).fetchall()
+            return {"contracts": [{k: row[k] for k in ("contract", "call", "settlement")}
+                                  for row in rows if row["contract"] is not None],
+                    "opening": rows[0]["opening"], "settlement": rows[0]["current_settlement"]}
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
+
+    def pending_settlements(self, now):
+        """Resolve from all persisted call sources, even when raw capture is sparse."""
+        try:
+            with oracle_connect(self.dsn, connect_timeout=5, row_factory=dict_row, autocommit=True) as db:
+                rows = db.execute("""
+                    SELECT data FROM (
+                        SELECT DISTINCT ON (j.data->>'ticker') j.data
+                        FROM oracle_contract_journal j
+                        WHERE j.journal = ANY(%s) AND (j.data->>'close')::timestamptz <= %s
+                          AND NOT EXISTS (
+                              SELECT 1 FROM oracle_contract_journal s
+                              WHERE s.journal='kalshi-settlements.jsonl' AND s.entry_id=j.data->>'ticker')
+                        ORDER BY j.data->>'ticker', j.seq DESC
+                    ) due ORDER BY (data->>'close')::timestamptz, data->>'ticker'
+                """, (list(SETTLEMENT_SOURCES), now)).fetchall()
+            return [row["data"] for row in rows]
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
+
+    def record_sample(self, key, data):
+        # Same writer lock as SqlJournal.open, acquired before allocating seq.
+        # This keeps the incremental replay cursor safe across connections.
+        payload = json.loads(json.dumps(data, allow_nan=False, default=lambda value: value.isoformat()))
+        try:
+            with oracle_connect(self.dsn, connect_timeout=3, autocommit=True) as db:
+                db.execute("""
+                    WITH gate AS MATERIALIZED (
+                        SELECT pg_advisory_xact_lock(hashtextextended('kalshi-inputs.jsonl', 538195429))
+                    )
+                    INSERT INTO oracle_contract_journal (journal, entry_id, data)
+                    SELECT 'kalshi-inputs.jsonl', %s, %s FROM gate
+                    ON CONFLICT DO NOTHING
+                """, (key, Jsonb(payload)))
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
 
     def record_decision(self, key, data):
         """Idempotent minute aggregate, without replaying the growing journal."""
         try:
-            with psycopg.connect(self.dsn, connect_timeout=3, prepare_threshold=None) as db:
-                db.execute("SET LOCAL statement_timeout = '3s'")
+            with oracle_connect(self.dsn, connect_timeout=3, autocommit=True) as db:
                 db.execute("""INSERT INTO oracle_contract_journal (journal, entry_id, data)
                     VALUES ('confirmed-btc-decisions.jsonl', %s, %s) ON CONFLICT DO NOTHING""", (key, Jsonb(data)))
-        except psycopg.Error:
-            raise OSError("PostgreSQL decision log unavailable") from None
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
 
     def experiment_view(self):
         """Only recent research rows, without replaying growing decision logs."""
         try:
-            with psycopg.connect(self.dsn, connect_timeout=3, row_factory=dict_row, prepare_threshold=None) as db:
+            with oracle_connect(self.dsn, connect_timeout=3, row_factory=dict_row) as db:
                 db.execute("SET LOCAL statement_timeout = '3s'")
                 decisions = db.execute("""
                     SELECT data FROM oracle_contract_journal
@@ -103,20 +143,20 @@ class SqlArchive:
                     LEFT JOIN oracle_contract_journal s ON s.journal='kalshi-settlements.jsonl' AND s.entry_id=e.entry_id
                 """).fetchall()
             return [row["data"] for row in decisions], trades
-        except psycopg.Error:
-            raise OSError("PostgreSQL experiment archive unavailable") from None
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
 
     def status(self):
         try:
-            with psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
+            with oracle_connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
                 db.execute("SET LOCAL statement_timeout = '5s'")
                 rows = db.execute(
                     "SELECT journal, count(*) AS records, max(stored_at) AS latest_write FROM oracle_contract_journal GROUP BY journal ORDER BY journal"
                 ).fetchall()
                 size = db.execute("SELECT pg_total_relation_size('oracle_contract_journal') AS bytes").fetchone()
             return rows, size["bytes"]
-        except psycopg.Error:
-            raise OSError("PostgreSQL contract archive unavailable") from None
+        except psycopg.Error as exc:
+            raise archive_error(exc) from None
 
 
 def journal(root, name):
@@ -146,7 +186,7 @@ class SqlJournal:
     def open(self):
         with self.lock:
             try:
-                with psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row, prepare_threshold=None) as db:
+                with oracle_connect(self.dsn, connect_timeout=5, row_factory=dict_row) as db:
                     db.execute("SET LOCAL statement_timeout = '5s'")
                     db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 538195429))", (self.name,))
                     for row in db.execute(
@@ -165,7 +205,7 @@ class SqlJournal:
                 self.offset = 0
                 self.last_read = float("-inf")
                 if isinstance(exc, psycopg.Error):
-                    raise OSError("PostgreSQL contract archive unavailable") from None
+                    raise archive_error(exc) from None
                 raise
 
     def append(self, db, key, data, importing=False):
