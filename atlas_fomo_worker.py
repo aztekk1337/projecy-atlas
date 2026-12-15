@@ -40,10 +40,12 @@ class Checkpoint:
         id INTEGER PRIMARY KEY CHECK (id = 1), revision BIGINT NOT NULL, payload TEXT NOT NULL)"""
 
     def __init__(self, get=os.environ.get):
-        self.dsn = get("ATLAS_FOMO_DATABASE_URL") or get("ATLAS_ORACLE_DATABASE_URL")
+        # Scanning every minute must not depend on or spend Oracle's DB quota.
+        # Choose the store before any scans; never switch ledgers on an error.
+        self.dsn = get("ATLAS_FOMO_DATABASE_URL")
         directory = get("ATLAS_FOMO_DATA_DIR") or get("ATLAS_ORACLE_DATA_DIR")
         self.path = (Path(directory) if directory else Path.home() / ".atlas") / "fomo.sqlite3"
-        self.label = "PostgreSQL" if self.dsn else ("Local volume" if directory else "Host disk · may reset")
+        self.label = "PostgreSQL" if self.dsn else ("Local volume" if directory else "Temporary disk · may reset")
         self.managed = bool(self.dsn and str(get("ATLAS_ORACLE_MANAGED_SCHEMA")).lower() == "true")
         self.initialized = False
 
