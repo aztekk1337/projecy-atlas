@@ -132,7 +132,7 @@ def get_quotes(pools):
 
 
 def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now):
-    """One scan; never share a paper account or trade the same mint twice per session."""
+    """One scan of the supplied paper account. Trade each mint at most once per account."""
     start = clock()
     if state["last_scan"] and (start - datetime.fromisoformat(state["last_scan"])).total_seconds() < INTERVAL:
         return

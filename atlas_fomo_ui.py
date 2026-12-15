@@ -1,4 +1,4 @@
-"""Atlas FOMO Radar: shared public pool data, session-only paper positions."""
+"""Atlas FOMO Radar: read-only worker monitor and isolated tab simulations."""
 
 from datetime import datetime
 from html import escape
@@ -6,7 +6,9 @@ from html import escape
 import streamlit as st
 
 import atlas_fomo as radar
+import atlas_fomo_worker as background
 import bloodhunt_engine as paper
+from market_dashboard import setting
 
 CSS = """
 <style>
@@ -28,18 +30,36 @@ CSS = """
 """
 
 
-@st.cache_resource
-def _watch():
-    return []  # Public addresses only; updated in the single-flight cache fill below.
+@st.cache_resource(show_spinner=False)
+def _feed():
+    return background.PoolFeed()
 
 
-@st.cache_data(ttl=45, show_spinner=False)
 def public_scan():
-    watch = _watch()
-    pools, errors = radar.discover(watch)
-    if pools:
-        watch[:] = radar.watch_next(pools)
-    return pools, errors
+    return _feed().scan()
+
+
+@st.cache_resource(show_spinner=False, on_release=lambda runner: runner.stop.set())
+def _worker():
+    # Read Streamlit settings on the script thread, not in the worker.
+    return background.Worker(background.Checkpoint(setting), _feed(), background.auto_enabled(setting)).start()
+
+
+@st.cache_data(ttl=15, show_spinner=False)
+def external_snapshot():
+    store = background.Checkpoint(setting)
+    try:
+        return store.load(read_only=True)[1], False, store.label
+    except Exception:
+        return None, True, store.label
+
+
+def worker_snapshot(mode):
+    if mode == "external":
+        return external_snapshot()
+    worker = _worker()
+    state, failed = worker.snapshot()
+    return state, failed, worker.store.label
 
 
 def pct(value):
@@ -55,7 +75,7 @@ def display_radar(state):
     summary = (("Pools scanned", len(rows)), ("DEX checks", state["checked"]), ("Matched", state["passed"]))
     board = '<div class="fomo-board"><div class="fomo-stats">' + "".join(
         f"<div><small>{label}</small><strong>{count}</strong></div>" for label, count in summary) + "</div>"
-    realized = sum(t["pnl"] for t in state["history"] if t["side"] == "SELL")
+    realized = state["cash"] + sum(p["cost"] for p in state["positions"].values()) - paper.START
     board += f"""<div class="fomo-wallet">
         <div>Cash <strong>${state['cash']:.2f}</strong></div>
         <div>Open <strong>{len(state['positions'])}/{paper.MAX_POSITIONS}</strong></div>
@@ -96,25 +116,61 @@ def account(state):
     st.dataframe([{"Trade": t["side"], "Pool": t["name"], "Reason": t.get("reason", "Volume burst"),
                    "USD": round(t["amount"], 2),
                    "P&L ($)": round(t["pnl"], 2) if t["pnl"] is not None else None,
-                   "Reference ($)": t["price"], "UTC": t["time"][11:19], "Pair": t["id"]}
+                   "Reference ($)": t["price"], "UTC": t["time"][:19].replace("T", " "), "Pair": t["id"]}
                   for t in reversed(state["history"][-50:])], hide_index=True)
 
 
-@st.fragment(run_every="5s")
-def fomo_panel():
+def tab_account():
     state = st.session_state.setdefault("fomo_session", paper.fresh())
-    st.subheader("FOMO Radar")
-    st.caption("Solana · New, trending & PumpSwap pools · Paper only")
     armed = st.toggle("Auto paper snipe · $5 each", key="fomo_auto", value=False,
                       help="Opens up to two simulated positions. Switch off to stop new entries, not exit checks.")
-    if not state["last_scan"] or (radar.utc_now() - datetime.fromisoformat(state["last_scan"])).total_seconds() >= radar.INTERVAL:
+    if not background.seconds_left(state, radar.utc_now()):
         with st.spinner("Scanning Solana pools and checking DEX quotes…"):
             pools, errors = public_scan()
             radar.cycle(state, pools, errors, armed=armed)
     last = datetime.fromisoformat(state["last_scan"])
-    remaining = max(0, radar.INTERVAL - int((radar.utc_now() - last).total_seconds()))
+    remaining = int(background.seconds_left(state, radar.utc_now()))
     mode = "Armed" if armed else "Entries off"
     st.caption(f"{mode} · {last:%H:%M:%S} UTC · Next scan in ~{remaining}s")
+    st.caption("Separate tab account. Checks pause when you leave this view. Session resets clear this balance.")
+    return state
+
+
+def monitor(mode):
+    state, failed, storage = worker_snapshot(mode)
+    if failed:
+        st.warning("Background update failed. Retrying. Check the worker and checkpoint storage.")
+    if not state or not state["last_scan"]:
+        if not failed:
+            st.info("Waiting for the first background scan…" if mode == "external"
+                    else "Starting the background scan…")
+        return None
+    last = datetime.fromisoformat(state["last_scan"])
+    now = radar.utc_now()
+    age = (now - last).total_seconds()
+    if failed or not 0 <= age <= radar.INTERVAL * 2:
+        st.warning(f"Last saved scan: {last:%b %d, %H:%M:%S} UTC. Scans and exits may be paused.")
+    else:
+        status = "Auto paper · $5 per entry" if state["armed"] else "New entries off"
+        st.caption(f"{status} · Scan #{state['scans']:,} · {last:%H:%M:%S} UTC")
+    note = ("Runs on a separate worker." if mode == "external" else
+            "Runs with your tab closed, but pauses if Streamlit sleeps.")
+    st.caption(f"Shared paper account · {storage}. {note}")
+    return state
+
+
+@st.fragment(run_every="5s")
+def fomo_panel():
+    st.subheader("FOMO Radar")
+    st.caption("Solana · New, trending & PumpSwap pools · Paper only")
+    mode = setting("ATLAS_FOMO_MODE", "embedded").lower()
+    tab = mode not in ("embedded", "external")
+    if not tab:
+        tab = st.radio("Paper account", ["Background", "This tab"], horizontal=True,
+                       label_visibility="collapsed", key="fomo_account") == "This tab"
+    state = tab_account() if tab else monitor(mode)
+    if not state:
+        return
     display_radar(state)
     account(state)
     with st.expander("Recent scans"):
@@ -128,7 +184,9 @@ def fomo_panel():
         st.write("DEX Screener cross-checks up to four distinct mints by burst, including the exact pair, "
                  "base token, price, recent sells and liquidity. Data may lag. This is not a contract audit "
                  "or a guarantee that a token can be sold.")
-        st.write("Session only: $50 virtual cash, one entry per mint, two positions max. "
+        st.write("Each account starts with $50 virtual cash, one entry per mint, two positions max. "
                  "Simulated exits at −10%, +20% or 6 hours use available quotes with 0.5% fee and "
                  "2% slippage per side. Gaps can miss exits. No wallet or real orders.")
-    st.caption("Scans and exit checks run only while this view is open. Session resets clear the wallet.")
+        if not tab:
+            st.write("Background is a shared simulation. Only the host can change its entry settings. "
+                     "This tab uses a different balance and never changes the background account.")

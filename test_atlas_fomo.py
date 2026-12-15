@@ -144,13 +144,16 @@ class RadarTests(TestCase):
 class RadarUI(TestCase):
     def test_phone_navigation_auto_off_and_return(self):
         now = fomo.utc_now()
-        with patch("atlas_fomo_ui.public_scan", return_value=([pool(observed=now.isoformat())], [])), \
+        with patch("atlas_fomo_ui.worker_snapshot", return_value=(None, False, "Test")), \
+             patch("atlas_fomo_ui.public_scan", return_value=([pool(observed=now.isoformat())], [])), \
              patch("bloodhunt_data.dex_quote", return_value=quote(now)), \
              patch("oracle_contract_ui.contract_quote", return_value={"status": "Disconnected", "contract": None}), \
              patch("oracle_contract_ui.server_opt_in", return_value=False):
             app = AppTest.from_file("app.py", default_timeout=25).run()
             app.selectbox(key="oracle_performance_view").set_value("FOMO Radar").run()
             self.assertFalse(list(app.exception), [e.message for e in app.exception])
+            self.assertEqual(app.radio(key="fomo_account").value, "Background")
+            app.radio(key="fomo_account").set_value("This tab").run()
             self.assertFalse(app.toggle(key="fomo_auto").value)
             self.assertEqual(app.session_state["fomo_session"]["passed"], 1)
             self.assertFalse(app.session_state["fomo_session"]["history"])
@@ -161,5 +164,6 @@ class RadarUI(TestCase):
             self.assertEqual(app.selectbox(key="oracle_performance_view").value, "Live Probability Engine")
             app.sidebar.button(key="atlas_nav_fomo").click().run()
             self.assertFalse(list(app.exception))
+            app.radio(key="fomo_account").set_value("This tab").run()
             self.assertFalse(app.toggle(key="fomo_auto").value)
             self.assertEqual(app.session_state["fomo_session"]["cash"], 45)
