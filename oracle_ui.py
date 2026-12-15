@@ -130,7 +130,13 @@ def production_panel():
 
     from atlas_market_nav import market_sidebar, remember_choice, selection
 
-    if market_sidebar() == "finance":
+    category = market_sidebar()
+    if category == "fomo":
+        from atlas_fomo_ui import fomo_panel
+
+        fomo_panel()
+        return
+    if category == "finance":
         from oracle_finance_ui import finance_panel
 
         finance_panel()
@@ -151,7 +157,7 @@ def production_panel():
         if st.session_state.pop("atlas_reset_crypto_view", False):
             st.session_state["oracle_performance_view"] = "Live Probability Engine"
         page = view_control.selectbox("Oracle view", [
-            "Live Probability Engine", "Market Scanner", "Finance 15m", "Prediction History",
+            "Live Probability Engine", "Market Scanner", "FOMO Radar", "Finance 15m", "Prediction History",
             "Model Performance", "Test Lab", "Live Intel", "System Health", "Settings",
         ], key="oracle_performance_view", filter_mode=None)
     if page in ("Prediction History", "Model Performance", "System Health"):
@@ -173,8 +179,8 @@ def production_panel():
                 from oracle_finance_ui import additional_crypto_panel
 
                 additional_crypto_panel()
-    elif page == "Finance 15m":
-        st.query_params["atlas_market"] = "finance"
+    elif page in ("Finance 15m", "FOMO Radar"):
+        st.query_params["atlas_market"] = "finance" if page == "Finance 15m" else "fomo"
         st.session_state["atlas_reset_crypto_view"] = True
         st.rerun()
     elif page in ("Prediction History", "Model Performance"):

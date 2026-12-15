@@ -5,6 +5,14 @@
 ## Run
 Python 3.11+, then `python -m pip install -r requirements.txt` and `python -m streamlit run app.py`. Streamlit Community Cloud uses main / app.py after merge.
 
+## FOMO Radar (paper only)
+Open **Markets → FOMO Radar** in the sidebar, choose it in the Oracle view menu, or append `?atlas_market=fomo`. The first scan is read-only. **Auto paper snipe** enables simulated entries on subsequent scans. This is a separate in-memory session, not a FOMO app connection. No wallet, signing, orders, keys or Oracle forecast changes.
+
+- While this view is open, Atlas checks about once a minute. It samples the first GeckoTerminal pages for new, trending and PumpSwap pools on Solana. Up to 30 young pools are revisited by liquidity. Only Pump venues or mints ending in `pump` are considered for paper entries. This is a heuristic, not complete memecoin coverage, wallet tracking or launch-block sniping. Public responses may be delayed. Freshness checks use fetch time, not the time of the last on-chain trade.
+- A pool needs 10 minutes of history, $50k liquidity and $10k trailing hourly volume. Last five minutes: at least $2.5k volume, 2–25% price rise, 10 buys, 3 sells, 60% buys by count and 2× the prior dollar volume rate. The baseline removes the last five minutes from the trailing hour and adjusts for younger pools. No positive baseline means no signal.
+- DEX Screener checks up to four distinct candidates per scan, highest burst first, plus open positions even during discovery outages. Entries require matching chain, pair and base mint, a price within 10%, $50k depth, 10 hourly sells, recent sells and a positive five-minute move of at most 25%. These checks cannot rule out scams, wash trading or unsellable tokens.
+- $50 simulated cash, $5 per mint once per session, two concurrent positions. BLOODHUNT applies 0.5% fee and 2% slippage per side. Exits are evaluated at sampled prices (−10%, +20%, or six hours); missing or impaired quotes never generate proceeds. Turning off entries keeps exit checks running. Leaving the view pauses all checks and disarms entries; losing the session clears this account.
+
 ## Legacy paper dashboard
 Run `python -m streamlit run legacy_dashboard.py` to access the original Atlas and BLOODHUNT paper tools.
 
