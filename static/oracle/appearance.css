@@ -74,11 +74,47 @@
 .atlas-boot-track i { display: block; height: 100%; background: var(--boot-accent); transform: scaleX(var(--boot-progress)); transform-origin: left; }
 .atlas-boot-brand {
     position: relative;
+    z-index: 1;
     text-align: center;
     padding: 12px;
     opacity: 0;
     transform: translateY(7px) scale(.98);
     transition: opacity .48s ease, transform .57s ease;
+}
+.atlas-boot-wings {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(-8%);
+    transition: opacity .43s ease-out;
+}
+.atlas-boot-wings svg {
+    display: block;
+    width: min(94vw, 870px, 185vh);
+    overflow: visible;
+    filter: drop-shadow(0 3px 12px color-mix(in srgb, var(--boot-accent) 32%, transparent));
+}
+.atlas-wing { transform-box: view-box; transform-origin: 50% 55%; }
+.atlas-wing-left { --fold: -15deg; --rise: 3deg; transform: rotate(var(--fold)) scaleX(.39); }
+.atlas-wing-right { --fold: 15deg; --rise: -3deg; transform: rotate(var(--fold)) scaleX(.39); }
+.atlas-boot-reveal .atlas-boot-wings, .atlas-boot-still .atlas-boot-wings { opacity: .93; }
+.atlas-boot-reveal .atlas-wing { animation: atlas-feather-flow .94s cubic-bezier(.18,.7,.25,1) both; }
+.atlas-boot-still .atlas-wing { transform: none; }
+.atlas-boot-brand::before {
+    content: "";
+    position: absolute;
+    inset: 11% -10% 4%;
+    z-index: -1;
+    pointer-events: none;
+    background: radial-gradient(ellipse, #080307f2 1%, #080307be 42%, #08030700 72%);
+}
+@keyframes atlas-feather-flow {
+    0% { transform: rotate(var(--fold)) scaleX(.39); }
+    70% { transform: rotate(var(--rise)) scaleX(1.015); }
+    100% { transform: rotate(0deg) scaleX(1); }
 }
 .atlas-boot-sigil {
     position: relative; width: 46px; height: 46px; margin: 0 auto 21px;
@@ -137,11 +173,13 @@
 @media (max-width: 520px) {
     .atlas-appearance-grid { grid-template-columns: 1fr; }
     .atlas-appearance :is(button, select) { min-height: 44px; }
+    .atlas-boot-wings { transform: translateY(-10%); }
     .atlas-boot-skip kbd, .atlas-appearance-atmosphere span:nth-child(n+8) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
     .atlas-appearance-atmosphere { display: none; }
-    .atlas-boot, .atlas-boot * { transition: none !important; }
+    .atlas-boot, .atlas-boot * { transition: none !important; animation: none !important; }
+    .atlas-boot .atlas-wing { transform: none; }
 }
 
 .atlas-boot:not(.atlas-boot-awake):not(.atlas-boot-still) .atlas-boot-terminal { opacity: 0; }
