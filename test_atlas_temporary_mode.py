@@ -75,6 +75,18 @@ class TemporaryModeTests(TestCase):
             self.assertEqual(embedded_worker(), (files.return_value, False))
             files.assert_called_once()
 
+    def test_legacy_handle_without_thread_does_not_block_recovery(self):
+        from types import SimpleNamespace
+        from atlas_fomo_ui import embedded_worker
+        old = SimpleNamespace(store=SimpleNamespace(mode="sqlite", dsn=None), stop=Mock(),
+                              snapshot=lambda: (None, True))
+        with patch("atlas_fomo_ui._worker", return_value=old), \
+                patch("atlas_fomo_ui._file_worker") as files, \
+                patch("atlas_fomo_ui.temporary_file_mode", return_value=True):
+            self.assertEqual(embedded_worker(), (files.return_value, False))
+            old.stop.set.assert_called_once()
+            files.assert_called_once_with(old)
+
     def test_recovery_from_last_saved_state_does_not_reset_cash_or_modify_source(self):
         import sqlite3
         from atlas_fomo_worker import recover_local_checkpoint
