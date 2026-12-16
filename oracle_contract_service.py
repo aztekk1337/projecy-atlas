@@ -7,6 +7,7 @@ import time
 import socket
 from urllib.error import HTTPError
 from oracle_sql_archive import SqlArchive, journal
+from oracle_storage import temporary_oracle_directory
 
 from market_streams import decimal, retry_after
 from oracle_btc_pick import BtcPicks, in_lock_window
@@ -319,13 +320,13 @@ class ContractWorker:
 
 
 def local_archive_path(get=os.environ.get):
-    return (get("ATLAS_ORACLE_CONTRACT_DATA_DIR") or get("ATLAS_ORACLE_DATA_DIR")
+    return (temporary_oracle_directory(get) or get("ATLAS_ORACLE_CONTRACT_DATA_DIR") or get("ATLAS_ORACLE_DATA_DIR")
             or get("ATLAS_DISCORD_STATE_DIR"))
 
 
 def archive_path(get=os.environ.get):
     local = local_archive_path(get)
-    dsn = get("ATLAS_ORACLE_DATABASE_URL")
+    dsn = None if temporary_oracle_directory(get) else get("ATLAS_ORACLE_DATABASE_URL")
     return SqlArchive(dsn, str(local) if local else None) if dsn else local
 
 
