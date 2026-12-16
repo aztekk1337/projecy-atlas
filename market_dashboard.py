@@ -23,7 +23,8 @@ def setting(name, default=None):
             and st.session_state.get("_atlas_hosted_file_default", False)
             and setting("ATLAS_ORACLE_EXTERNAL_COLLECTOR", "false") != "true"
             and setting("ATLAS_FOMO_MODE") != "external"
-            and not setting("ATLAS_FOMO_DATABASE_URL")):
+            and not setting("ATLAS_FOMO_DATABASE_URL")
+            and not setting("ATLAS_ORACLE_HISTORY_URL")):
         value = "true"
     if isinstance(value, bool):
         return str(value).lower()
