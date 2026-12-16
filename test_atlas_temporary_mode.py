@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from atlas_fomo_worker import Checkpoint
 from oracle_contract_service import ContractArchive, archive_path
+from market_dashboard import setting
 from oracle_storage import open_ledger, settings
 from test_atlas_fomo_worker import scan
 
@@ -41,6 +42,19 @@ class TemporaryModeTests(TestCase):
             self.assertEqual(old.path.read_bytes(), original_bytes)
             with patch("atlas_fomo_worker.sqlite3.connect", side_effect=AssertionError("legacy must not reopen")):
                 self.assertEqual(Checkpoint(config.get).load(), (1, original))
+
+    def test_hosted_default_respects_external_worker_and_explicit_override(self):
+        with patch("market_dashboard.os.environ", {}), \
+                patch("market_dashboard.st.session_state", {"_atlas_hosted_file_default": True}):
+            with patch("market_dashboard.st.secrets", {}):
+                self.assertEqual(setting("ATLAS_TEMPORARY_FILE_MODE"), "true")
+            for secrets in ({"ATLAS_ORACLE_EXTERNAL_COLLECTOR": True},
+                            {"ATLAS_FOMO_MODE": "external"},
+                            {"ATLAS_FOMO_DATABASE_URL": "do-not-use"}):
+                with patch("market_dashboard.st.secrets", secrets):
+                    self.assertIsNone(setting("ATLAS_TEMPORARY_FILE_MODE"))
+            with patch("market_dashboard.st.secrets", {"ATLAS_TEMPORARY_FILE_MODE": False}):
+                self.assertEqual(setting("ATLAS_TEMPORARY_FILE_MODE"), "false")
 
     def test_remote_fomo_account_is_not_replaced_with_a_fresh_balance(self):
         config = {"ATLAS_TEMPORARY_FILE_MODE": "true", "ATLAS_FOMO_DATABASE_URL": "preserved"}

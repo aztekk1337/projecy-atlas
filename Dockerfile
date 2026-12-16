@@ -3,6 +3,7 @@ ARG ATLAS_BUILD_SHA
 ARG ATLAS_BUILD_REF
 ENV ATLAS_BUILD_SHA=${ATLAS_BUILD_SHA}
 ENV ATLAS_BUILD_REF=${ATLAS_BUILD_REF}
+ENV ATLAS_TEMPORARY_FILE_MODE=false
 WORKDIR /app
 COPY *.py requirements*.txt ./
 COPY .streamlit/config.toml .streamlit/config.toml

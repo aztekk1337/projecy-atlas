@@ -18,7 +18,13 @@ def setting(name, default=None):
         try:
             value = st.secrets.get(name)
         except (FileNotFoundError, KeyError):
-            return default
+            value = None
+    if (value is None and name == "ATLAS_TEMPORARY_FILE_MODE"
+            and st.session_state.get("_atlas_hosted_file_default", False)
+            and setting("ATLAS_ORACLE_EXTERNAL_COLLECTOR", "false") != "true"
+            and setting("ATLAS_FOMO_MODE") != "external"
+            and not setting("ATLAS_FOMO_DATABASE_URL")):
+        value = "true"
     if isinstance(value, bool):
         return str(value).lower()
     return value.strip() if isinstance(value, str) and value.strip() else default

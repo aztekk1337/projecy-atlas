@@ -33,6 +33,9 @@ st.html("""
 """)
 apply_mobile_styles()
 appearance_panel()
+# This hosted release uses a temporary file ledger unless explicitly overridden.
+# Other entry points and externally managed deployments retain their storage.
+st.session_state["_atlas_hosted_file_default"] = True
 if temporary_file_mode(setting):
     st.warning("SQL-free test mode. New Oracle records are temporary and may disappear on restart. "
                "Existing Prisma history is separate and untouched.")

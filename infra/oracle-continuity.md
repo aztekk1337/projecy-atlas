@@ -88,15 +88,18 @@ host and keep the default loopback-only dashboard binding.
 
 ### Temporary SQL-free Streamlit test mode (not durable)
 
-For this existing Atlas app only, the operator can set
-`ATLAS_TEMPORARY_FILE_MODE = "true"` in Streamlit Secrets and restart the app.
+The standalone Streamlit dashboard entry point defaults to temporary files for
+this hosted release when all workers are embedded and FOMO has no dedicated
+PostgreSQL account. Docker and external-worker deployments retain their prior
+storage defaults. Override with `ATLAS_TEMPORARY_FILE_MODE = "false"` in
+Streamlit Secrets or the environment to disable the hosted default.
 Leave the original database credentials in place for rollback/export. The
 embedded Oracle worker and dashboard share a fresh, private, process-local
 JSONL directory; it cannot show the previous Prisma history. New records can
 vanish on restart. Use only with one embedded worker and no external Oracle or
 FOMO worker using the same account. An existing on-disk SQLite FOMO account is
 copied read-only on first start, while a separate remote PostgreSQL FOMO
-account fails closed and still needs an explicit migration. Remove the flag
+account fails closed and still needs an explicit migration. Set the flag to false
 and restart to return Oracle to its prior configured ledger; the temporary
 records are not merged automatically. Do not enable any new feed or publication
 flags as part of this storage change.
