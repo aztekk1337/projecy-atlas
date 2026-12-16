@@ -6,6 +6,7 @@ from html import escape
 import streamlit as st
 
 import atlas_fomo as radar
+import atlas_fomo_learning as learning
 import atlas_fomo_worker as background
 import bloodhunt_engine as paper
 from market_dashboard import setting
@@ -42,7 +43,8 @@ def public_scan():
 @st.cache_resource(show_spinner=False, on_release=lambda runner: runner.stop.set())
 def _worker():
     # Read Streamlit settings on the script thread, not in the worker.
-    return background.Worker(background.Checkpoint(setting), _feed(), background.auto_enabled(setting)).start()
+    return background.Worker(background.Checkpoint(setting), _feed(), background.auto_enabled(setting),
+                             background.adaptive_enabled(setting)).start()
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -112,8 +114,9 @@ def account(state):
         net = p["quantity"] * p["last_price"] * (1 - paper.SLIPPAGE) * (1 - paper.FEE)
         marked = p["marked"] and radar.recent({"observed": p["last_quote_at"]}, radar.utc_now(), 90)
         status = f"Est. P&L ${net - p['cost']:+.2f}" if marked else "Exit unverified · value unknown"
-        st.text(f"{p['name']}  ·  ${p['cost']:.2f} open  ·  {status}")
+        st.text(f"{p['name']}  ·  ${p['cost']:.2f} open  ·  {learning.LABELS.get(p.get('profile', 'baseline'), 'Baseline')}  ·  {status}")
     st.dataframe([{"Trade": t["side"], "Pool": t["name"], "Reason": t.get("reason", "Volume burst"),
+                   "Horizon": learning.LABELS.get(t.get("profile", "baseline"), "Baseline"),
                    "USD": round(t["amount"], 2),
                    "P&L ($)": round(t["pnl"], 2) if t["pnl"] is not None else None,
                    "Reference ($)": t["price"], "UTC": t["time"][:19].replace("T", " "), "Pair": t["id"]}
@@ -124,10 +127,12 @@ def tab_account():
     state = st.session_state.setdefault("fomo_session", paper.fresh())
     armed = st.toggle("Auto paper snipe · $5 each", key="fomo_auto", value=False,
                       help="Opens up to two simulated positions. Switch off to stop new entries, not exit checks.")
+    adaptive = st.toggle("Learn short vs. longer holds", key="fomo_adaptive", value=False,
+                         help="Paper only. Compares exit rules on matched observations before changing entries.")
     if not background.seconds_left(state, radar.utc_now()):
         with st.spinner("Scanning Solana pools and checking DEX quotes…"):
             pools, errors = public_scan()
-            radar.cycle(state, pools, errors, armed=armed)
+            radar.cycle(state, pools, errors, armed=armed, adaptive=adaptive)
     last = datetime.fromisoformat(state["last_scan"])
     remaining = int(background.seconds_left(state, radar.utc_now()))
     mode = "Armed" if armed else "Entries off"
@@ -159,6 +164,23 @@ def monitor(mode):
     return state
 
 
+def render_learning(state):
+    lab = state.get("horizon_lab")
+    if not lab:
+        return
+    with st.expander("Paper learner · short vs. longer holds", expanded=True):
+        st.caption(f"{len(lab['rows'])} matched outcomes · {len(lab['pending'])} open comparisons · "
+                   f"{lab['gaps']} excluded for quote gaps.")
+        if not state.get("adaptive"):
+            st.caption("Learning paused. Open paper trades retain their original exit rules.")
+            return
+        now = radar.utc_now()
+        for group in ("early pool", "deeper pool"):
+            profile, reason = learning.choose(lab, group, now)
+            st.text(f"{group.capitalize()}: {learning.LABELS[profile]}. {reason}.")
+        st.caption("This is forward paper research, not measured live fill quality or a profit forecast.")
+
+
 @st.fragment(run_every="5s")
 def fomo_panel():
     st.subheader("FOMO Radar")
@@ -173,6 +195,7 @@ def fomo_panel():
         return
     display_radar(state)
     account(state)
+    render_learning(state)
     with st.expander("Recent scans"):
         st.dataframe(state["activity"], hide_index=True)
     with st.expander("How the radar works"):

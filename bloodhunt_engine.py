@@ -43,7 +43,7 @@ def check(p,q):
         return False
     return abs(q["price"]/p["price"]-1)<=.10 and numeric(q.get("liquidity")) and q["liquidity"]>=MIN_LIQUIDITY and numeric(q.get("sells")) and q["sells"]>=MIN_SELLS
 
-def step(state,pools,lookup,now=None,*,screen_pool=screen,min_interval=MIN_INTERVAL):
+def step(state,pools,lookup,now=None,*,screen_pool=screen,min_interval=MIN_INTERVAL,exit_rule=None):
     now=now or datetime.now(timezone.utc)
     if state["last_scan"]:
         last=datetime.fromisoformat(state["last_scan"])
@@ -65,9 +65,12 @@ def step(state,pools,lookup,now=None,*,screen_pool=screen,min_interval=MIN_INTER
         net=pos["quantity"]*q["price"]*(1-SLIPPAGE)*(1-FEE)
         elapsed=(now-datetime.fromisoformat(pos["opened"])).total_seconds()/60
         change=net/pos["cost"]-1
-        if change<=-STOP or change>=TARGET or elapsed>=MAX_HOLD_MINUTES:
+        reason = (exit_rule(pos, change, elapsed) if exit_rule else
+                  ("Loss limit" if change <= -STOP else "Gain target" if change >= TARGET else
+                   "Time limit" if elapsed >= MAX_HOLD_MINUTES else None))
+        if reason:
             state["cash"]+=net
-            state["history"].append({"time":now.isoformat(),"id":key,"name":pos["name"],"side":"SELL","amount":net,"pnl":net-pos["cost"],"price":q["price"]})
+            state["history"].append({"time":now.isoformat(),"id":key,"name":pos["name"],"side":"SELL","amount":net,"pnl":net-pos["cost"],"price":q["price"], **({"reason": reason, "profile": pos.get("profile", "baseline")} if exit_rule else {})})
             del state["positions"][key]
             exited.add(key)
             decisions.append(key+": simulated exit")
@@ -89,9 +92,9 @@ def step(state,pools,lookup,now=None,*,screen_pool=screen,min_interval=MIN_INTER
         if not numeric(quantity) or quantity<=0:
             continue
         state["cash"]-=ENTRY
-        state["positions"][key]={**{k:p[k] for k in ("id","network","address","token","name")},"quantity":quantity,"cost":ENTRY,"opened":now.isoformat(),"last_price":q["price"],"last_quote_at":q["observed"]}
+        state["positions"][key]={**{k:p[k] for k in ("id","network","address","token","name")},"quantity":quantity,"cost":ENTRY,"opened":now.isoformat(),"last_price":q["price"],"last_quote_at":q["observed"], **({"profile": p.get("profile", "baseline")} if exit_rule else {})}
         held_tokens.add(identity)
-        state["history"].append({"time":now.isoformat(),"id":key,"name":p["name"],"side":"BUY","amount":ENTRY,"price":q["price"],"pnl":None})
+        state["history"].append({"time":now.isoformat(),"id":key,"name":p["name"],"side":"BUY","amount":ENTRY,"price":q["price"],"pnl":None, **({"profile": p.get("profile", "baseline"), "reason": p.get("horizon_reason", "Volume burst")} if exit_rule else {})})
         decisions.append(key+": simulated entry")
     state["last_scan"]=now.isoformat()
     state["decisions"]=decisions or ["No simulated trade"]

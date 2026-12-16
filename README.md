@@ -15,6 +15,32 @@ Open **Markets → FOMO Radar** in the sidebar, choose it in the Oracle view men
 - DEX Screener checks up to four distinct candidates per scan, highest burst first, plus open positions even during discovery outages. Entries require matching chain, pair and base mint, a price within 10%, $50k depth, 10 hourly sells, recent sells and a positive five-minute move of at most 25%. These checks cannot rule out scams, wash trading or unsellable tokens.
 - $50 simulated cash per account, $5 per mint once per account, two concurrent positions. BLOODHUNT applies 0.5% fee and 2% slippage per side. Exits are evaluated at sampled prices (−10%, +20%, or six hours); missing or impaired quotes never generate proceeds. Turning off entries keeps exit checks running.
 
+### FOMO horizon learner (optional, paper only)
+
+Under **FOMO Radar → This tab**, turn on **Learn short vs. longer holds**. Leave
+auto entries off to gather comparisons without opening paper-account positions.
+The learner watches up to four matched candidates and uses each candidate's
+same entry and later quote path for baseline (6h), quick (20m), and longer
+(up to 24h) exits. Each applies the same assumed costs and hard loss rule. The
+longer rule can trail a gain. These are sampled-price simulations, not
+executable fills, promises of returns, or token safety checks.
+
+A rule can change new simulated entries only after it beats the baseline after
+costs in both earlier matched examples and a later holdout. Overlapping training
+outcomes are purged. Two pool cohorts learn separately; low evidence keeps the
+baseline. The learner can skip entries if all three rules lost in both samples.
+Comparisons with insufficient valid marks are excluded and counted separately;
+excessive gaps block promotion. Gaps can bias the completed sample, especially if pools lose liquidity. Keep
+the result experimental until coverage and quote-gap rates are understood.
+Open positions retain their selected rule, and risk/position size never grow
+automatically. This does not connect to fomo.family or use a wallet.
+
+Background learning is off by default. A host operator can enable it with
+`ATLAS_FOMO_ADAPTIVE=true` alongside the existing entry toggle. Learning state
+uses the existing FOMO checkpoint, not Prisma unless explicitly configured.
+Free Streamlit can sleep or restart; a browser session and its evidence can be
+lost, and long comparisons can expire without a score.
+
 ### FOMO worker settings (server only)
 Set environment variables or Streamlit Secrets and restart the affected process. Never commit connection strings. `ATLAS_FOMO_MODE` defaults to `embedded`. Set it to `off` for tab-only operation or `external` for a read-only dashboard backed by a separate worker. Set `ATLAS_FOMO_AUTO=false` on the worker host to stop new entries without stopping scans or exit checks. Stopping an external worker requires stopping its process.
 
