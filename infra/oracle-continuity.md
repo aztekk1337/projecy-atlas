@@ -40,8 +40,8 @@
 
    This reads Oracle tables in one consistent, read-only snapshot and emits JSONL
    files with record counts and SHA-256 hashes. Nothing is written to Prisma.
-   Keep one untouched verified copy. A separate FOMO store (its SQLite checkpoint
-   by default), Discord delivery state, and other research files are not included;
+   Keep one untouched verified copy. A separate FOMO store (its JSON checkpoint for new accounts, or an existing legacy
+   SQLite checkpoint), Discord delivery state, and other research files are not included;
    preserve or explicitly exclude them separately. Never point two machines at
    separate copies and treat them as one authoritative ledger.
 4. Place a verified *working copy* on the new private persistent volume. Start one
@@ -59,6 +59,32 @@
    including overnight. Record missing windows as missing, not incorrect
    forecasts or retrospective picks. If rollback is needed, stop the new worker
    first and preserve the new segment separately; don't silently merge histories.
+
+### SQL-free Compose profile
+
+On the selected host, keep one verified copy of your prior history, then stage
+a private working directory (accessible to the Atlas container user, UID 10001).
+Bring over the FOMO checkpoint too if one exists. After stopping all writers,
+migrate a staged SQLite FOMO checkpoint in that directory with
+`python -m atlas_fomo_worker --migrate-sqlite /path/to/working-dir --writers-stopped`.
+If the FOMO account uses a separate PostgreSQL database, this SQLite converter
+does not migrate it; preserve that state and do not silently start a new account.
+
+Then, intentionally point Compose at the prepared directory:
+
+```sh
+export ATLAS_SQL_FREE_DATA_DIR=/absolute/path/to/private-working-dir
+docker compose -f compose.yaml -f compose.sql-free.yaml --profile collector --profile fomo up -d --build
+```
+
+The overlay explicitly clears both SQL URLs. The dashboard is a read-only client
+of the two workers, the directory is required and is never auto-created by
+Compose, and FOMO simulated entries/learning start off unless explicitly enabled
+for this deployment. Existing authorized feed flags still apply. Test with
+synthetic data before using market feeds. This is not a way to keep Streamlit
+Community Cloud awake; run the profile only on an already available always-on
+host and keep the default loopback-only dashboard binding.
+
 
 ## Research order
 

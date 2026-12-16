@@ -1,0 +1,36 @@
+# Optional profile for a verified, private same-host cutover. Do not use on
+# production until existing Oracle and FOMO state is copied to this volume.
+x-state: &state
+  type: bind
+  source: ${ATLAS_SQL_FREE_DATA_DIR:?Set the absolute path to the verified private Atlas data directory}
+  target: /var/lib/atlas
+  bind:
+    create_host_path: false
+
+x-no-sql: &no-sql
+  ATLAS_ORACLE_DATA_DIR: /var/lib/atlas
+  ATLAS_ORACLE_CONTRACT_DATA_DIR: /var/lib/atlas
+  ATLAS_ORACLE_DATABASE_URL: ""
+  ATLAS_FOMO_DATA_DIR: /var/lib/atlas
+  ATLAS_FOMO_DATABASE_URL: ""
+  ATLAS_FOMO_STORAGE: json
+
+services:
+  dashboard:
+    volumes: [*state]
+    environment:
+      <<: *no-sql
+      ATLAS_ORACLE_EXTERNAL_COLLECTOR: "true"
+      ATLAS_FOMO_MODE: external
+  oracle-collector:
+    volumes: [*state]
+    environment: *no-sql
+  fomo-worker:
+    volumes: [*state]
+    environment:
+      <<: *no-sql
+      ATLAS_FOMO_AUTO: ${ATLAS_SQL_FREE_FOMO_AUTO:-false}
+      ATLAS_FOMO_ADAPTIVE: ${ATLAS_SQL_FREE_FOMO_ADAPTIVE:-false}
+  discord-bot:
+    volumes: [*state]
+    environment: *no-sql
