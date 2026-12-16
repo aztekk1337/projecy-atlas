@@ -50,7 +50,8 @@ class TemporaryModeTests(TestCase):
                 self.assertEqual(setting("ATLAS_TEMPORARY_FILE_MODE"), "true")
             for secrets in ({"ATLAS_ORACLE_EXTERNAL_COLLECTOR": True},
                             {"ATLAS_FOMO_MODE": "external"},
-                            {"ATLAS_FOMO_DATABASE_URL": "do-not-use"}):
+                            {"ATLAS_FOMO_DATABASE_URL": "do-not-use"},
+                            {"ATLAS_ORACLE_HISTORY_URL": "https://example.invalid/history"}):
                 with patch("market_dashboard.st.secrets", secrets):
                     self.assertIsNone(setting("ATLAS_TEMPORARY_FILE_MODE"))
             with patch("market_dashboard.st.secrets", {"ATLAS_TEMPORARY_FILE_MODE": False}):
