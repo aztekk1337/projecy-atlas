@@ -6,6 +6,10 @@ from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
+import psycopg
+from psycopg import sql as pgsql
+from psycopg.conninfo import make_conninfo
+
 from oracle_export import NAMES, export_snapshot, verify_snapshot
 from oracle_jsonl import JsonlForecastLog
 from oracle_sql_archive import SqlArchive, journal
@@ -31,8 +35,20 @@ class SnapshotSafetyTests(TestCase):
 
 @skipUnless(os.getenv("ATLAS_ORACLE_TEST_DATABASE_URL"), "requires isolated test database")
 class SnapshotRoundtripTests(TestCase):
+    def setUp(self):
+        base = os.environ["ATLAS_ORACLE_TEST_DATABASE_URL"]
+        schema = "snapshot_" + uuid4().hex
+        with psycopg.connect(base, autocommit=True) as db:
+            db.execute(pgsql.SQL("CREATE SCHEMA {}").format(pgsql.Identifier(schema)))
+
+        def drop():
+            with psycopg.connect(base, autocommit=True) as db:
+                db.execute(pgsql.SQL("DROP SCHEMA {} CASCADE").format(pgsql.Identifier(schema)))
+        self.addCleanup(drop)
+        self.dsn = make_conninfo(base, options=f"-c search_path={schema}")
+
     def test_records_reopen_and_append_locally_without_postgres(self):
-        dsn = os.environ["ATLAS_ORACLE_TEST_DATABASE_URL"]
+        dsn = self.dsn
         stamp = datetime.now(timezone.utc)
         sql = ForecastLog(dsn)
         key = "TEST-" + uuid4().hex
