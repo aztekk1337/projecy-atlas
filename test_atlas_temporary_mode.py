@@ -62,6 +62,7 @@ class TemporaryModeTests(TestCase):
         from atlas_fomo_ui import embedded_worker
         old = Mock()
         old.store.mode = "sqlite"
+        old.snapshot.return_value = (None, False)
         old.store.dsn = None
         with patch("atlas_fomo_ui._worker", return_value=old), \
                 patch("atlas_fomo_ui._file_worker") as files, \
