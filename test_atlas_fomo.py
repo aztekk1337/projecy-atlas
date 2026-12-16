@@ -155,6 +155,7 @@ class RadarUI(TestCase):
             self.assertEqual(app.radio(key="fomo_account").value, "Background")
             app.radio(key="fomo_account").set_value("This tab").run()
             self.assertFalse(app.toggle(key="fomo_auto").value)
+            self.assertFalse(app.toggle(key="fomo_adaptive").value)
             self.assertEqual(app.session_state["fomo_session"]["passed"], 1)
             self.assertFalse(app.session_state["fomo_session"]["history"])
             app.session_state["fomo_session"]["last_scan"] = (now - 2 * MINUTE).isoformat()

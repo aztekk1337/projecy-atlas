@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from http.client import HTTPException
 import re
 
+import atlas_fomo_learning as learning
 import bloodhunt_data as data
 import bloodhunt_engine as paper
 
@@ -131,7 +132,7 @@ def get_quotes(pools):
         return dict(zip((p["id"] for p in pools), workers.map(fetch, pools)))
 
 
-def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now):
+def cycle(state, pools, errors, *, armed=False, adaptive=False, quotes=get_quotes, clock=utc_now):
     """One scan of the supplied paper account. Trade each mint at most once per account."""
     start = clock()
     if state["last_scan"] and (start - datetime.fromisoformat(state["last_scan"])).total_seconds() < INTERVAL:
@@ -158,11 +159,18 @@ def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now
                 shortlist[p["token"]] = p
 
     # A held pool still needs an independent exit check during a discovery outage.
-    results = quotes(held + list(shortlist.values()))
+    lab = learning.book(state) if adaptive or "horizon_lab" in state else None
+    requested = {p["id"]: p for p in (*held, *shortlist.values())}
+    if adaptive:
+        for key, item in lab["pending"].items():
+            requested.setdefault(key, item["pool"])
+    results = quotes(list(requested.values()))
     now = clock()
     usable = {key: q for key, q in results.items() if q and recent(q, now, 20)
               and (q.get("sells_m5") or 0) >= 1}
-    passed = []
+    if adaptive:
+        learning.refresh(lab, usable, now)
+    passed, eligible = [], []
     for p in shortlist.values():
         q = usable.get(p["id"])
         if not recent(p, now, INTERVAL):
@@ -174,11 +182,18 @@ def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now
         else:
             p["reason"] = "Confirmed"
             passed.append(p)
+            if adaptive:
+                p["profile"], p["horizon_reason"] = learning.choose(lab, learning.cohort(p), now)
+                learning.enroll(lab, p, q, now, already_traded=p["token"] in traded)
+                if p["profile"] == "skip":
+                    p["reason"] = "Skipped by paper learner"
+                    continue
+            eligible.append(p)
 
     before = len(state["history"])
-    paper.step(state, passed if armed else [], lambda p: usable.get(p["id"]), now,
-               screen_pool=screen, min_interval=INTERVAL)
-    for p in passed:
+    paper.step(state, eligible if armed else [], lambda p: usable.get(p["id"]), now,
+               screen_pool=screen, min_interval=INTERVAL, exit_rule=learning.exit_rule)
+    for p in eligible:
         if p["id"] in state["positions"]:
             p["reason"] = "Paper entry"
             traded.add(p["token"])
@@ -189,9 +204,6 @@ def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now
         pos["marked"] = bool(q and (q.get("liquidity") or 0) >= 10000 and (q.get("sells") or 0) >= 1)
     for t in state["history"][before:]:
         if t["side"] == "SELL":
-            change = t["amount"] / paper.ENTRY - 1
-            t["reason"] = ("Loss limit" if change <= -paper.STOP else
-                           "Gain target" if change >= paper.TARGET else "Time limit")
             for row in rows:
                 if row["id"] == t["id"]:
                     row["reason"] = "Paper exit"
@@ -200,4 +212,4 @@ def cycle(state, pools, errors, *, armed=False, quotes=get_quotes, clock=utc_now
                         "Paper trades": len(state["history"]) - before,
                         "Feed issues": ", ".join(errors) or "—"})
     del activity[30:]
-    state.update(rows=rows, errors=errors, passed=len(passed), checked=len(shortlist))
+    state.update(rows=rows, errors=errors, passed=len(passed), checked=len(shortlist), adaptive=adaptive)

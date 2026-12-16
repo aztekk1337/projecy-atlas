@@ -99,13 +99,13 @@ def seconds_left(state, now):
     return max(0, radar.INTERVAL - elapsed)
 
 
-def tick(store, feed, *, armed=True, clock=radar.utc_now, quotes=radar.get_quotes):
+def tick(store, feed, *, armed=True, adaptive=False, clock=radar.utc_now, quotes=radar.get_quotes):
     """At most one committed scan per interval. No transactions held across HTTP."""
     revision, state = store.load()
     if seconds_left(state, clock()):
         return state
     pools, errors = feed.scan()
-    radar.cycle(state, pools, errors, armed=armed, clock=clock, quotes=quotes)
+    radar.cycle(state, pools, errors, armed=armed, adaptive=adaptive, clock=clock, quotes=quotes)
     state["armed"] = armed
     state["scans"] = state.get("scans", 0) + 1
     state["activity"][0]["UTC"] = state["last_scan"][:19].replace("T", " ")
@@ -119,9 +119,14 @@ def auto_enabled(get=os.environ.get):
     return str(get("ATLAS_FOMO_AUTO", "true")).lower() == "true"
 
 
+def adaptive_enabled(get=os.environ.get):
+    return str(get("ATLAS_FOMO_ADAPTIVE", "false")).lower() == "true"
+
+
 class Worker:
-    def __init__(self, store, feed, armed):
+    def __init__(self, store, feed, armed, adaptive=False):
         self.store, self.feed, self.armed = store, feed, armed
+        self.adaptive = adaptive
         self.stop = Event()
         self.lock = Lock()
         self.state, self.failed = None, False
@@ -133,7 +138,7 @@ class Worker:
     def run(self):
         while not self.stop.is_set():
             try:
-                state = tick(self.store, self.feed, armed=self.armed)
+                state = tick(self.store, self.feed, armed=self.armed, adaptive=self.adaptive)
                 delay = seconds_left(state, radar.utc_now())
                 with self.lock:
                     self.state, self.failed = state, False
@@ -163,4 +168,4 @@ if __name__ == "__main__":
             raise SystemExit("FOMO initialization failed: " + type(exc).__name__) from None
     else:
         print("Starting FOMO paper worker · " + storage.label, flush=True)
-        Worker(storage, PoolFeed(), auto_enabled()).run()
+        Worker(storage, PoolFeed(), auto_enabled(), adaptive_enabled()).run()
