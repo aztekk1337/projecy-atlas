@@ -11,6 +11,7 @@ from threading import Event, Lock
 from time import monotonic
 
 import atlas_fomo as radar
+from atlas_fomo_file import FileCheckpoint
 from atlas_worker import supervise_worker
 import bloodhunt_engine as paper
 
@@ -42,15 +43,36 @@ class Checkpoint:
     def __init__(self, get=os.environ.get):
         # Scanning every minute must not depend on or spend Oracle's DB quota.
         # Choose the store before any scans; never switch ledgers on an error.
-        self.dsn = get("ATLAS_FOMO_DATABASE_URL")
+        self.dsn = (get("ATLAS_FOMO_DATABASE_URL") or "").strip()
         directory = get("ATLAS_FOMO_DATA_DIR") or get("ATLAS_ORACLE_DATA_DIR")
-        self.path = (Path(directory) if directory else Path.home() / ".atlas") / "fomo.sqlite3"
+        root = Path(directory) if directory else Path.home() / ".atlas"
+        self.legacy = root / "fomo.sqlite3"
+        self.file = FileCheckpoint(root / "fomo.json")
+        mode = (get("ATLAS_FOMO_STORAGE") or "auto").strip().lower()
+        if mode not in ("auto", "json", "sqlite", "postgres"):
+            raise ValueError("Invalid FOMO storage mode")
+        if (mode == "postgres" and not self.dsn or
+                mode in ("json", "sqlite") and self.dsn):
+            raise ValueError("Conflicting FOMO storage settings; migrate the existing account first")
+        if mode == "auto":
+            mode = ("postgres" if self.dsn else "json" if self.file.path.exists() or not self.legacy.exists()
+                    else "sqlite")
+        if mode == "json" and self.legacy.exists() and not self.file.path.exists():
+            raise ValueError("Migrate the existing SQLite checkpoint before enabling JSON")
+        if mode == "sqlite" and self.file.path.exists():
+            raise ValueError("JSON already owns this FOMO account; refusing to fork it")
+        self.mode = mode
+        self.path = self.legacy if mode == "sqlite" else self.file.path
         self.label = "PostgreSQL" if self.dsn else ("Local volume" if directory else "Temporary disk · may reset")
+        if not self.dsn:
+            self.label += " · JSON" if mode == "json" else " · legacy SQLite"
         self.managed = bool(self.dsn and str(get("ATLAS_ORACLE_MANAGED_SCHEMA")).lower() == "true")
         self.initialized = False
 
     @contextmanager
     def connection(self):
+        if self.mode == "json":
+            raise ValueError("JSON checkpoints do not open SQL connections")
         if self.dsn:
             import psycopg
             db = psycopg.connect(self.dsn, connect_timeout=5, prepare_threshold=None)
@@ -63,25 +85,41 @@ class Checkpoint:
             yield db
 
     def initialize(self):
-        with self.connection() as db:
-            db.execute(self.schema)
+        if self.mode != "json":
+            with self.connection() as db:
+                db.execute(self.schema)
         self.initialized = True
 
+    @staticmethod
+    def _decode(state):
+        if (not isinstance(state, dict) or not {"cash", "positions", "history", "last_scan", "traded"} <= state.keys()
+                or not isinstance(state["traded"], list)
+                or not isinstance(state["positions"], dict) or not isinstance(state["history"], list)
+                or not paper.numeric(state["cash"]) or state["cash"] < 0):
+            raise ValueError("Invalid FOMO account state")
+        return dict(state, traded=set(state["traded"]))
+
     def load(self, *, read_only=False):
+        if self.mode == "json":
+            row = self.file.read()
+            # Refuse to seed a new balance if an old SQLite account exists.
+            if row is None and self.legacy.exists():
+                raise ValueError("Legacy FOMO account requires migration")
+            return (row[0], self._decode(row[1])) if row is not None else (0, paper.fresh())
         if not self.initialized and not self.managed and not read_only:
             self.initialize()
         with self.connection() as db:
             row = db.execute("SELECT revision, payload FROM atlas_fomo_checkpoint WHERE id=1").fetchone()
         if row is None:
             return 0, paper.fresh()
-        state = json.loads(row[1])
-        state["traded"] = set(state["traded"])
-        return row[0], state
+        return row[0], self._decode(json.loads(row[1]))
 
     def save(self, revision, state):
         # A second dashboard process may have completed this exact scan first.
-        payload = json.dumps(dict(state, traded=sorted(state["traded"])),
-                             allow_nan=False, separators=(",", ":"))
+        encoded = dict(state, traded=sorted(state["traded"]))
+        if self.mode == "json":
+            return self.file.save(revision, encoded)
+        payload = json.dumps(encoded, allow_nan=False, separators=(",", ":"))
         if revision == 0:
             sql = "INSERT INTO atlas_fomo_checkpoint (id,revision,payload) VALUES (1,1,?) ON CONFLICT (id) DO NOTHING"
             params = (payload,)
@@ -90,6 +128,25 @@ class Checkpoint:
             params = (payload, revision)
         with self.connection() as db:
             return db.execute(sql.replace("?", "%s") if self.dsn else sql, params).rowcount == 1
+
+
+def migrate_sqlite(directory):
+    """Use only with all of the dashboard/worker writers stopped."""
+    root = Path(directory)
+    legacy = root / "fomo.sqlite3"
+    if not legacy.is_file() or legacy.is_symlink():
+        raise ValueError("No legacy FOMO SQLite checkpoint")
+    with closing(sqlite3.connect(legacy.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT revision, payload FROM atlas_fomo_checkpoint WHERE id=1").fetchone()
+    if row is None:
+        raise ValueError("Legacy SQLite checkpoint has no saved account")
+    state = json.loads(row[1])
+    Checkpoint._decode(state)
+    file = FileCheckpoint(root / "fomo.json")
+    file.seed(row[0], state)
+    if file.read() != (row[0], state):
+        raise OSError("FOMO migration verification failed")
+    return row[0]
 
 
 def seconds_left(state, now):
@@ -158,8 +215,21 @@ class Worker:
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Atlas FOMO Radar · paper only")
-    parser.add_argument("--init-db", action="store_true", help="Create the checkpoint table and exit")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--init-db", action="store_true", help="Create the optional checkpoint table and exit")
+    mode.add_argument("--migrate-sqlite", type=Path, metavar="DATA_DIR")
+    parser.add_argument("--writers-stopped", action="store_true",
+                        help="Confirm all workers and dashboard writers are stopped")
     args = parser.parse_args()
+    if args.migrate_sqlite:
+        if not args.writers_stopped:
+            parser.error("Stop all FOMO writers before migrating the checkpoint")
+        try:
+            revision = migrate_sqlite(args.migrate_sqlite)
+        except (OSError, sqlite3.Error, ValueError, KeyError, TypeError) as exc:
+            raise SystemExit("FOMO migration failed: " + type(exc).__name__) from None
+        print(f"Verified JSON checkpoint at revision {revision}. SQLite source kept.")
+        raise SystemExit(0)
     storage = Checkpoint()
     if args.init_db:
         try:
