@@ -1,6 +1,7 @@
 """Atlas FOMO Radar: read-only worker monitor and isolated tab simulations."""
 
 from datetime import datetime
+from threading import enumerate as threads
 from html import escape
 
 import streamlit as st
@@ -9,6 +10,7 @@ import atlas_fomo as radar
 import atlas_fomo_learning as learning
 import atlas_fomo_worker as background
 import bloodhunt_engine as paper
+from oracle_storage import temporary_file_mode
 from market_dashboard import setting
 
 CSS = """
@@ -47,6 +49,29 @@ def _worker():
                              background.adaptive_enabled(setting)).start()
 
 
+@st.cache_resource(show_spinner=False, on_release=lambda runner: runner.stop.set())
+def _file_worker():
+    # Distinct cache entry and supervisor name; never start before old writes stop.
+    return background.Worker(background.Checkpoint(setting), _feed(), background.auto_enabled(setting),
+                             background.adaptive_enabled(setting)).start("atlas-fomo-files")
+
+
+def embedded_worker():
+    old = _worker()
+    if not temporary_file_mode(setting) or getattr(old.store, "mode", None) == "json":
+        return old, False
+    if getattr(old.store, "dsn", None):
+        # The file mode must not switch a remote account into a fresh balance.
+        return old, True
+    old.stop.set()
+    thread = getattr(old, "thread", None)
+    stopped = (not thread.is_alive() if thread is not None else
+               not any(t.name == "atlas-fomo" and t.is_alive() for t in threads()))
+    if not stopped:
+        return old, True
+    return _file_worker(), False
+
+
 @st.cache_data(ttl=15, show_spinner=False)
 def external_snapshot():
     store = background.Checkpoint(setting)
@@ -59,9 +84,9 @@ def external_snapshot():
 def worker_snapshot(mode):
     if mode == "external":
         return external_snapshot()
-    worker = _worker()
+    worker, switching = embedded_worker()
     state, failed = worker.snapshot()
-    return state, failed, worker.store.label
+    return state, failed or switching, worker.store.label
 
 
 def pct(value):

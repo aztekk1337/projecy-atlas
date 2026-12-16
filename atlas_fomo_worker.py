@@ -223,8 +223,8 @@ class Worker:
                 delay = radar.INTERVAL
             self.stop.wait(max(1, min(delay, radar.INTERVAL)))
 
-    def start(self):
-        supervise_worker("atlas-fomo", self.run, self.stop)
+    def start(self, name="atlas-fomo"):
+        self.thread = supervise_worker(name, self.run, self.stop)
         return self
 
 

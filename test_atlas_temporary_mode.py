@@ -1,7 +1,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from atlas_fomo_worker import Checkpoint
 from oracle_contract_service import ContractArchive, archive_path
@@ -56,6 +56,22 @@ class TemporaryModeTests(TestCase):
                     self.assertIsNone(setting("ATLAS_TEMPORARY_FILE_MODE"))
             with patch("market_dashboard.st.secrets", {"ATLAS_TEMPORARY_FILE_MODE": False}):
                 self.assertEqual(setting("ATLAS_TEMPORARY_FILE_MODE"), "false")
+
+    def test_in_process_cutover_waits_for_old_writer_before_starting_files(self):
+        from atlas_fomo_ui import embedded_worker
+        old = Mock()
+        old.store.mode = "sqlite"
+        old.store.dsn = None
+        with patch("atlas_fomo_ui._worker", return_value=old), \
+                patch("atlas_fomo_ui._file_worker") as files, \
+                patch("atlas_fomo_ui.temporary_file_mode", return_value=True):
+            old.thread.is_alive.return_value = True
+            self.assertEqual(embedded_worker(), (old, True))
+            old.stop.set.assert_called_once()
+            files.assert_not_called()
+            old.thread.is_alive.return_value = False
+            self.assertEqual(embedded_worker(), (files.return_value, False))
+            files.assert_called_once()
 
     def test_remote_fomo_account_is_not_replaced_with_a_fresh_balance(self):
         config = {"ATLAS_TEMPORARY_FILE_MODE": "true", "ATLAS_FOMO_DATABASE_URL": "preserved"}
