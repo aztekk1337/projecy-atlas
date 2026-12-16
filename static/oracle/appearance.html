@@ -27,6 +27,60 @@
       <p data-atlas-phase></p>
       <div class="atlas-boot-track"><i></i></div>
     </div>
+    <div class="atlas-boot-wings" aria-hidden="true">
+      <svg viewBox="0 0 1000 425" xmlns="http://www.w3.org/2000/svg" focusable="false">
+        <defs>
+          <linearGradient id="atlas-wing-feather" x1="1" x2="0" y1="1" y2="0">
+            <stop offset="0%" stop-color="#2a071b"/>
+            <stop offset="49%" stop-color="var(--boot-accent)" stop-opacity=".83"/>
+            <stop offset="100%" stop-color="#fff6ef" stop-opacity=".97"/>
+          </linearGradient>
+          <linearGradient id="atlas-wing-rim">
+            <stop offset="0%" stop-color="#fff6ef" stop-opacity=".7"/>
+            <stop offset="100%" stop-color="var(--boot-accent)" stop-opacity=".14"/>
+          </linearGradient>
+          <g id="atlas-wing-shape">
+            <!-- The long outer primaries sweep upward; the short inner coverts overlap them. -->
+            <g fill="url(#atlas-wing-feather)" stroke="url(#atlas-wing-rim)" stroke-width="1.05">
+              <path d="M498 235C420 179 408 106 251 94 136 85 86 58 26 16 49 95 124 154 233 174 350 195 412 226 498 252Z"/>
+              <path d="M494 249C403 184 333 176 237 165 140 155 89 127 39 87 78 169 151 202 243 213 356 226 407 254 494 262Z"/>
+              <path d="M488 257C404 216 358 216 252 204 167 195 104 173 55 139 97 224 168 249 262 250 373 251 420 270 488 270Z"/>
+              <path d="M482 261C414 240 365 241 271 243 195 244 127 220 89 199 126 268 199 293 282 281 390 266 430 282 482 274Z"/>
+              <path d="M472 266C395 266 359 272 291 274 218 276 170 269 125 248 168 308 231 326 305 304 389 279 432 287 472 276Z"/>
+              <path d="M462 270C405 276 365 290 316 299 262 309 219 308 179 296 228 345 275 352 336 326 392 301 431 292 462 278Z"/>
+              <path d="M449 273C401 288 371 314 336 323 293 335 263 340 226 331 270 371 322 369 361 342 399 317 426 297 449 281Z"/>
+              <path d="M435 277C409 298 385 328 359 341 328 356 303 366 274 367 310 395 351 382 382 352 404 331 422 303 435 284Z"/>
+              <path d="M424 284C410 311 399 347 376 364 351 383 333 391 304 396 346 409 380 385 399 354 411 334 419 303 424 284Z"/>
+            </g>
+            <g fill="none" stroke="#ffe5db" stroke-linecap="round" opacity=".54">
+              <path d="M483 233C412 167 337 130 220 122 137 116 82 79 49 48"/>
+              <path d="M463 243C385 191 330 189 244 189 157 176 108 153 74 119"/>
+              <path d="M450 257C386 229 343 229 274 231 196 234 139 216 105 193"/>
+              <path d="M435 270C371 258 334 260 281 265 238 270 199 267 155 246"/>
+              <path d="M419 284C381 282 345 305 302 311 276 316 246 315 224 309"/>
+              <path d="M407 306C379 332 349 354 311 365"/>
+            </g>
+            <g fill="url(#atlas-wing-feather)" stroke="url(#atlas-wing-rim)" stroke-width=".8">
+              <path d="M502 225C460 216 447 167 368 147 341 140 313 138 291 128 310 156 345 182 384 186 408 189 454 228 502 242Z"/>
+              <path d="M494 245C459 234 439 211 374 202 351 199 327 188 310 182 327 218 362 237 405 235 441 233 459 251 494 255Z"/>
+              <path d="M486 254C448 243 412 244 372 248 354 246 336 244 323 239 345 270 379 279 410 265 433 259 460 267 486 263Z"/>
+              <path d="M472 263C440 263 412 270 382 281 363 285 348 285 334 283 357 307 387 310 412 291 430 279 451 280 472 270Z"/>
+            </g>
+          </g>
+          <radialGradient id="atlas-wing-aura">
+            <stop offset="0%" stop-color="var(--boot-accent)" stop-opacity=".28"/>
+            <stop offset="100%" stop-color="var(--boot-accent)" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <ellipse cx="500" cy="213" rx="285" ry="168" fill="url(#atlas-wing-aura)"/>
+        <g class="atlas-wing atlas-wing-left"><use href="#atlas-wing-shape"/></g>
+        <g class="atlas-wing atlas-wing-right"><use href="#atlas-wing-shape" transform="translate(1000 0) scale(-1 1)"/></g>
+        <g fill="none" stroke="var(--boot-accent)" stroke-width=".8" opacity=".48">
+          <circle cx="500" cy="202" r="92" stroke-dasharray="2 7"/>
+          <circle cx="500" cy="202" r="112" opacity=".5" stroke-dasharray="47 12 4 12"/>
+        </g>
+      </svg>
+    </div>
     <div class="atlas-boot-brand">
       <div class="atlas-boot-sigil" aria-hidden="true"><i></i></div>
       <p class="atlas-boot-kicker">CRIMSON PROTOCOL</p>

@@ -27,6 +27,15 @@ async function run() {
             .data.some((n, i) => i % 4 !== 3 && n > 0)));
         await page.locator(".atlas-boot-reveal").waitFor({ timeout: 4000 });
         assert(await intro.getByText("PROJECT ATLAS", { exact: true }).isVisible());
+        assert.equal(await intro.locator(".atlas-wing").count(), 2);
+        assert.equal(await intro.locator(".atlas-boot-wings").getAttribute("aria-hidden"), "true");
+        assert.equal(await intro.locator(".atlas-wing-left").evaluate(el => getComputedStyle(el).animationName), "atlas-feather-flow");
+        const fit = await intro.locator(".atlas-boot-wings svg").evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && box.width > innerWidth * .85;
+        });
+        assert(fit, "wings should fit a phone viewport");
+
         await intro.waitFor({ state: "detached", timeout: 3500 });
         await page.getByRole("heading", { name: "ORACLE SCANNER", exact: true }).waitFor();
         await page.reload();
@@ -62,6 +71,7 @@ async function run() {
         await quiet.getByRole("button", { name: "Replay startup animation" }).click();
         await quiet.locator(".atlas-boot-still").waitFor();
         assert.equal(await quiet.locator(".atlas-boot-rain").isVisible(), false);
+        assert.equal(await quiet.locator(".atlas-wing-left").evaluate(el => getComputedStyle(el).animationName), "none");
         await quiet.getByRole("button", { name: /^Skip introduction/ }).last().click();
         await quiet.getByRole("dialog").waitFor({ state: "detached" });
         for (const [month, season] of [[1, "winter"], [4, "spring"], [7, "summer"], [10, "halloween"], [11, "autumn"]]) {
