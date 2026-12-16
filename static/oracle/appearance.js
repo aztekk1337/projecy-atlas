@@ -1,7 +1,7 @@
 /* Appearance stays browser-local. The component never sends a Streamlit update. */
 const PREF_KEY = "atlas.appearance.v1";
-const SEEN_KEY = "atlas.matrix-seen.v1";
-const INSTANCE = Symbol.for("atlas.appearance.runtime.v1");
+const SEEN_KEY = "atlas.matrix-seen.v2";
+const INSTANCE = Symbol.for("atlas.appearance.runtime.v2");
 const DURATION = 3000;
 const FRAMES_PER_SECOND = 30;
 const PHASES = [
