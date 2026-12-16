@@ -130,6 +130,9 @@ def production_panel():
 
     from atlas_market_nav import market_sidebar, remember_choice, selection
 
+    # Opening a deep link to Finance or FOMO must still start the configured
+    # Oracle collector while the embedded app is awake.
+    recording_status()
     category = market_sidebar()
     if category == "fomo":
         from atlas_fomo_ui import fomo_panel
@@ -168,7 +171,6 @@ def production_panel():
         from oracle_contract_ui import contract_panel
 
         contract_panel(asset, kalshi_only=True)
-        recording_status()
         return
     if page == "Market Scanner":
         from oracle_scanner import scanner_panel
@@ -206,4 +208,3 @@ def production_panel():
         st.caption("This application forecasts Kalshi settlements. It has no execution controls.")
         st.write("Market access, retention permission, and Discord credentials are configured by the server operator.")
         st.markdown("[Production configuration guide](https://github.com/aztekk1337/projecy-atlas/blob/main/infra/production-activation.md)")
-    recording_status()

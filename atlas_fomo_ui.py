@@ -10,7 +10,8 @@ import atlas_fomo as radar
 import atlas_fomo_learning as learning
 import atlas_fomo_worker as background
 import bloodhunt_engine as paper
-from oracle_storage import temporary_file_mode
+from oracle_storage import temporary_file_mode, temporary_oracle_directory
+from pathlib import Path
 from market_dashboard import setting
 
 CSS = """
@@ -50,18 +51,22 @@ def _worker():
 
 
 @st.cache_resource(show_spinner=False, on_release=lambda runner: runner.stop.set())
-def _file_worker():
-    # Distinct cache entry and supervisor name; never start before old writes stop.
-    return background.Worker(background.Checkpoint(setting), _feed(), background.auto_enabled(setting),
+def _file_worker(_old):
+    # The Oracle scratch volume is writable on embedded hosted installs.
+    root = Path(temporary_oracle_directory(setting)) / "fomo-recovered"
+    store = background.recover_local_checkpoint(_old, root)
+    return background.Worker(store, _feed(), background.auto_enabled(setting),
                              background.adaptive_enabled(setting)).start("atlas-fomo-files")
 
 
 def embedded_worker():
     old = _worker()
-    if not temporary_file_mode(setting) or getattr(old.store, "mode", None) == "json":
+    if not temporary_file_mode(setting):
+        return old, False
+    _, failed = old.snapshot()
+    if getattr(old.store, "mode", None) == "json" and not failed:
         return old, False
     if getattr(old.store, "dsn", None):
-        # The file mode must not switch a remote account into a fresh balance.
         return old, True
     old.stop.set()
     thread = getattr(old, "thread", None)
@@ -69,7 +74,11 @@ def embedded_worker():
                not any(t.name == "atlas-fomo" and t.is_alive() for t in threads()))
     if not stopped:
         return old, True
-    return _file_worker(), False
+    try:
+        return _file_worker(old), False
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        print(f"FOMO file recovery paused: {type(exc).__name__}", flush=True)
+        return old, True
 
 
 @st.cache_data(ttl=15, show_spinner=False)
@@ -169,7 +178,7 @@ def tab_account():
 def monitor(mode):
     state, failed, storage = worker_snapshot(mode)
     if failed:
-        st.warning("Background update failed. Retrying. Check the worker and checkpoint storage.")
+        st.warning("Background update failed or is recovering. The last saved paper account is shown; no replacement balance was created. Use This tab for a separate simulation.")
     if not state or not state["last_scan"]:
         if not failed:
             st.info("Waiting for the first background scan…" if mode == "external"

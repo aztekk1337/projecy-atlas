@@ -11,7 +11,7 @@ import streamlit as st
 from market_dashboard import contract_quote, exchange_quote, setting, timing
 from oracle_prediction_ui import configured_storage, prediction_log
 from oracle_jsonl import Journal, utc
-from oracle_storage import storage_problem
+from oracle_storage import storage_problem, temporary_file_mode
 
 
 def format_uptime(seconds):
@@ -64,7 +64,9 @@ def verification_panel():
     except (psycopg.Error, OSError, ValueError) as error:
         st.warning(storage_problem(error))
         return
-    st.success("Prediction storage · " + ("JSONL available" if dsn[0] == "jsonl" else "PostgreSQL reachable"))
+    storage_label = ("Temporary JSONL · may reset" if temporary_file_mode(setting) else "JSONL available"
+                     ) if dsn[0] == "jsonl" else "PostgreSQL reachable"
+    st.success("Prediction storage · " + storage_label)
     now = datetime.now(timezone.utc)
     checks = ledger_checks(workers, activity, now)
     checks.append(kalshi_heartbeat_check(workers, now))

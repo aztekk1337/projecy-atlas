@@ -95,6 +95,9 @@ def contract_panel(asset, kalshi_only=False):
         research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None, display=False)
         reversal = update_reversal(terms, research, forecast_at)
         confirmed = call_snapshot(terms, forecast_at) if asset == "BTC" else None
+        if (confirmed and confirmed["label"] in ("WAITING", "OBSERVING", "CONFIRMING")
+                and research.get("probability_yes") is None and reference_status and not ticks):
+            confirmed = {**confirmed, "label": "FEED WAIT", "detail": f"CF Benchmarks · {reference_status}"}
         summary = terminal_summary(asset, terms, market, research, quote, reversal, forecast_at, confirmed)
     else:
         with st.container(key="oracle_forecast_summary"):
@@ -143,9 +146,9 @@ def contract_panel(asset, kalshi_only=False):
         render_coinbase_experiment(asset, terms)
     if kalshi_only and terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
         st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers")
-    # Streamlit renders even collapsed expanders. Keep the SQL terminal's
-    # secondary tables and charts opt-in rather than re-rendering them every tick.
-    if kalshi_only and isinstance(archive_path(setting), SqlArchive):
+    # Streamlit renders even collapsed expanders. Keep secondary charts opt-in
+    # at the one-second cadence, regardless of the selected storage backend.
+    if kalshi_only:
         if not st.toggle("Show advanced diagnostics", key="oracle_advanced_diagnostics"):
             st.caption("Live chart and prediction continue at 1 Hz; research is recorded in the background.")
             return
