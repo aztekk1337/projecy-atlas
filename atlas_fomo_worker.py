@@ -165,6 +165,36 @@ def migrate_sqlite(directory):
     return row[0]
 
 
+def recover_local_checkpoint(old, directory):
+    """Resume the same account from disk or its last committed worker snapshot."""
+    if getattr(old.store, "dsn", None):
+        raise ValueError("A remote account cannot be recovered into a local ledger automatically")
+    root = Path(directory)
+    target = Checkpoint({"ATLAS_FOMO_DATA_DIR": str(root), "ATLAS_FOMO_STORAGE": "json"}.get)
+    if target.file.read() is not None:
+        return target
+    snapshot, _ = old.snapshot()
+    try:
+        revision, durable = old.store.load(read_only=True)
+    except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+        revision, durable = 0, None
+    if durable and durable.get("last_scan") and (not snapshot or
+            str(durable["last_scan"]) >= str(snapshot.get("last_scan") or "")):
+        state = durable
+        source = "the saved checkpoint"
+    elif snapshot and snapshot.get("last_scan"):
+        state = snapshot
+        source = "the last saved worker snapshot"
+    else:
+        raise ValueError("No known saved FOMO account was available to recover")
+    encoded = dict(state, traded=sorted(state["traded"]))
+    Checkpoint._decode(encoded)
+    # Prior persisted balances/positions/history are retained; never seed a fresh account.
+    target.file.seed(max(1, revision, int(state.get("scans", 0))), encoded)
+    target.label = "Temporary disk · JSON · recovered from " + source
+    return target
+
+
 def seconds_left(state, now):
     if not state["last_scan"]:
         return 0
