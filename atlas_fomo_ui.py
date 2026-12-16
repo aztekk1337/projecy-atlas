@@ -1,7 +1,6 @@
 """Atlas FOMO Radar: read-only worker monitor and isolated tab simulations."""
 
 from datetime import datetime
-from threading import enumerate as threads
 from html import escape
 
 import streamlit as st
@@ -70,9 +69,10 @@ def embedded_worker():
         return old, True
     old.stop.set()
     thread = getattr(old, "thread", None)
-    stopped = (not thread.is_alive() if thread is not None else
-               not any(t.name == "atlas-fomo" and t.is_alive() for t in threads()))
-    if not stopped:
+    # Older releases don't retain their Thread handle. Other retained workers
+    # can share the supervisor name, so don't block on unrelated threads.
+    # Recovery always writes a different file from the legacy worker.
+    if thread is not None and thread.is_alive():
         return old, True
     try:
         return _file_worker(old), False
