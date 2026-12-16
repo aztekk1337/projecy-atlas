@@ -10,6 +10,8 @@ import streamlit as st
 from atlas_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
 from oracle_ui import oracle_panel
+from market_dashboard import setting
+from oracle_storage import temporary_file_mode
 
 st.set_page_config(page_title="ORACLE SCANNER — Crimson Protocol", page_icon="🦇", layout="wide")
 st.html("""
@@ -31,6 +33,9 @@ st.html("""
 """)
 apply_mobile_styles()
 appearance_panel()
+if temporary_file_mode(setting):
+    st.warning("SQL-free test mode. New Oracle records are temporary and may disappear on restart. "
+               "Existing Prisma history is separate and untouched.")
 oracle_panel(production=True)
 
 

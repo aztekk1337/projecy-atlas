@@ -1,6 +1,8 @@
 """Select one authoritative Oracle ledger for the app and standalone worker."""
 
 import os
+import tempfile
+from threading import Lock
 
 from oracle_jsonl import JsonlForecastLog
 from oracle_log import ForecastLog
@@ -10,7 +12,30 @@ DATA_DIR = "ATLAS_ORACLE_DATA_DIR"
 DATABASE = "ATLAS_ORACLE_DATABASE_URL"
 
 
+def temporary_file_mode(get=os.environ.get):
+    return str(get("ATLAS_TEMPORARY_FILE_MODE", "")).strip().lower() == "true"
+
+
+_temporary_directory = None
+_temporary_lock = Lock()
+
+
+def _temporary_oracle_directory():
+    # The dashboard and its embedded worker share a process, not a durable disk.
+    global _temporary_directory
+    with _temporary_lock:
+        if _temporary_directory is None:
+            _temporary_directory = tempfile.mkdtemp(prefix="atlas-oracle-scratch-")
+        return _temporary_directory
+
+
+def temporary_oracle_directory(get=os.environ.get):
+    return _temporary_oracle_directory() if temporary_file_mode(get) else None
+
+
 def settings(get=os.environ.get):
+    if directory := temporary_oracle_directory(get):
+        return "jsonl", directory
     # Preserve existing explicitly configured PostgreSQL deployments.
     directory = (get(DATA_DIR) or get("ATLAS_DISCORD_STATE_DIR") or "").strip()
     dsn = (get(DATABASE) or "").strip()

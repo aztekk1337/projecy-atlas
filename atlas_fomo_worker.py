@@ -49,6 +49,11 @@ class Checkpoint:
         self.legacy = root / "fomo.sqlite3"
         self.file = FileCheckpoint(root / "fomo.json")
         mode = (get("ATLAS_FOMO_STORAGE") or "auto").strip().lower()
+        self.file_only = str(get("ATLAS_TEMPORARY_FILE_MODE", "")).strip().lower() == "true"
+        if self.file_only:
+            if self.dsn:
+                raise ValueError("A separate PostgreSQL FOMO account needs an explicit migration")
+            mode = "json"
         if mode not in ("auto", "json", "sqlite", "postgres"):
             raise ValueError("Invalid FOMO storage mode")
         if (mode == "postgres" and not self.dsn or
@@ -57,7 +62,7 @@ class Checkpoint:
         if mode == "auto":
             mode = ("postgres" if self.dsn else "json" if self.file.path.exists() or not self.legacy.exists()
                     else "sqlite")
-        if mode == "json" and self.legacy.exists() and not self.file.path.exists():
+        if mode == "json" and not self.file_only and self.legacy.exists() and not self.file.path.exists():
             raise ValueError("Migrate the existing SQLite checkpoint before enabling JSON")
         if mode == "sqlite" and self.file.path.exists():
             raise ValueError("JSON already owns this FOMO account; refusing to fork it")
@@ -104,7 +109,18 @@ class Checkpoint:
             row = self.file.read()
             # Refuse to seed a new balance if an old SQLite account exists.
             if row is None and self.legacy.exists():
-                raise ValueError("Legacy FOMO account requires migration")
+                if not self.file_only or read_only:
+                    raise ValueError("Legacy FOMO account requires migration")
+                # This is an explicit hosted cutover, enabled only on restart of
+                # the single embedded writer, after the old writer stops.
+                try:
+                    migrate_sqlite(self.legacy.parent)
+                except ValueError:
+                    if self.file.read() is None:
+                        raise
+                row = self.file.read()
+                if row is None:
+                    raise OSError("Legacy FOMO migration could not be verified")
             return (row[0], self._decode(row[1])) if row is not None else (0, paper.fresh())
         if not self.initialized and not self.managed and not read_only:
             self.initialize()
