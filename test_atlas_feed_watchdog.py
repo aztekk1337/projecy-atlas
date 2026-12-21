@@ -35,7 +35,25 @@ class WatchdogTests(TestCase):
         resubscribe_reference(self.ref, result, self.send, 116)
         self.assertEqual(self.ref.sids, {20: PRIMARY})
         self.assertTrue(self.ref.ticks[PRIMARY, "BRTI"])
-        self.send.assert_any_call("unsubscribe", {"sids": [21]})
+        self.send.assert_called_with("unsubscribe", {"sids": [21]})
+        self.assertEqual(self.send.call_count, 3)
+        self.assertFalse(self.ref.apply({"type": "unsubscribed", "id": 99, "sid": 21}, self.send, 117))
+        self.assertEqual(self.send.call_count, 3)
+        self.assertTrue(self.ref.apply({"type": "unsubscribed", "id": 7, "sid": 21}, self.send, 118))
+        self.send.assert_called_with("subscribe", {"channels": [FAST], "index_ids": ["BRTI"]})
+        self.assertEqual(self.send.call_count, 4)
+
+    def test_missing_unsubscribe_ack_reconnects_on_monotonic_deadline(self):
+        self.ref.sids = {20: PRIMARY}
+        self.ref.errors[FAST] = ("Disabled", None)
+        self.monitor.poll(self.ref, 100, 0)
+        recovery = self.monitor.poll(self.ref, 116, 16)
+        resubscribe_reference(self.ref, recovery, self.send, 116)
+        self.assertIsNone(self.monitor.poll(self.ref, 116, 16))
+        self.assertIsNone(self.monitor.poll(self.ref, 89000, 25))
+        retry = self.monitor.poll(self.ref, 115, 26)
+        self.assertEqual((retry.channel, retry.action), (PRIMARY, "reconnect"))
+        self.assertEqual(self.send.call_count, 3)
 
     def test_unacknowledged_optional_subscribe_retries_and_ignores_late_ack(self):
         self.ref.sids = {20: PRIMARY}
@@ -111,7 +129,8 @@ class WebSocketRecoveryTests(TestCase):
                     elif message["cmd"] == "unsubscribe":
                         if sids.get(FAST) in params["sids"]:
                             scoped.append(FAST)
-                            sids.pop(FAST)
+                            sid = sids.pop(FAST)
+                            ws.send(json.dumps({"type": "unsubscribed", "id": message["id"], "sid": sid}))
                     elif message["cmd"] == "update_subscription":
                         sid = params["sid"]
                         channel = next((name for name, value in sids.items() if value == sid), None)
