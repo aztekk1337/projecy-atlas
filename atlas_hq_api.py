@@ -1,7 +1,7 @@
 """Read-only Oracle service for a native Atlas HQ frontend.
 
 This process never starts collectors that write history, cash balances, or alerts.
-The listener is local-only; production must put authenticated HTTPS in front.
+Local listener is loopback only. Managed Render ingress provides HTTPS.
 """
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -90,6 +90,8 @@ def make_handler(store, token):
                 self.wfile.write(body)
 
         def do_GET(self):
+            if self.path == "/healthz":
+                return self.reply(200, {"status":"ok"})
             presented = self.headers.get("Authorization","").encode("utf-8")
             if not hmac.compare_digest(presented, expected):
                 return self.reply(401, {"error":"Unauthorized"})
@@ -159,7 +161,11 @@ def main():
         raise SystemExit("Configure the existing Kalshi credentials in the host secret manager.")
     from market_streams import KalshiStream
 
-    with ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711"))),handler) as server:
+    # Managed Render ingress terminates HTTPS and forwards to PORT. All data
+    # paths still require the separate service token. Local runs stay loopback-only.
+    managed = os.environ.get("RENDER") == "true"
+    bind = ("0.0.0.0", int(os.environ["PORT"])) if managed else ("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711")))
+    with ThreadingHTTPServer(bind,handler) as server:
         stream = KalshiStream(key,pem.replace("\\n","\n"),reference=True).start()
         from oracle_reference_rest import BenchmarkRest
 
