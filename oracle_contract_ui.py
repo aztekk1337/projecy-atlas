@@ -24,6 +24,8 @@ from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart, waiting_chart
 from oracle_terminal_expansion_ui import opening_card, terminal_flow_panel
 
+STABLE_CHART_SLOT = "atlas_live_contract_chart"
+
 
 @st.cache_data(ttl=10, max_entries=8, show_spinner=False)
 def metadata(asset):
@@ -69,7 +71,8 @@ def terminal_reference_ticks(stream, index, now, chart=False):
 
 @st.fragment(run_every="1s")
 def contract_panel(asset, kalshi_only=False):
-    chart_slot = st.empty() if kalshi_only else None
+    # An empty delta unmounts the chart while this fragment computes its next frame.
+    chart_slot = st.container(key=STABLE_CHART_SLOT) if kalshi_only else None
     now = utc_now()
     quote = contract_quote(asset)
     market = quote.get("contract")
@@ -86,7 +89,7 @@ def contract_panel(asset, kalshi_only=False):
             st.caption(quote["error"])
         update_reversal(None, {}, now)
         if chart_slot is not None:
-            with chart_slot.container():
+            with chart_slot:
                 waiting_chart(INDICES[asset])
         return
     terms = official_terms(asset, market)
@@ -163,11 +166,11 @@ def contract_panel(asset, kalshi_only=False):
             from oracle_terminal_summary import terminal_overlays
 
             overlays = terminal_overlays(terms, research, summary, forecast_at, quote)
-            with chart_slot.container():
+            with chart_slot:
                 benchmark_chart(terms, chart_ticks, marker_state, summary=summary, now=forecast_at, overlays=overlays)
         else:
             st.warning("Verified contract terms unavailable. Waiting for official chart data.")
-            with chart_slot.container():
+            with chart_slot:
                 waiting_chart(INDICES[asset])
     elif ticks:
         if marker_state is None:
