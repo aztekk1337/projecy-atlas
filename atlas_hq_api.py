@@ -76,6 +76,7 @@ class SnapshotStore:
     def __init__(self, now=time.time):
         self.now, self.lock, self.rows = now, Lock(), {}
         self.audit = {}
+        self.contexts = {}
         self.status = "starting"
 
     def note(self, category, outcome):
@@ -93,12 +94,20 @@ class SnapshotStore:
             self.audit[category] = outcome, now
         print(f"Atlas HQ BTC {category}: {outcome}", flush=True)
 
-    def put(self, asset, body):
+    def put(self, asset, body, context=None):
         with self.lock:
+            if context is None:
+                self.contexts.pop(asset, None)
+            else:
+                self.contexts[asset] = context
             if body is None:
                 self.rows.pop(asset, None)
             else:
                 self.rows[asset] = body
+
+    def diagnostics_inputs(self, asset):
+        with self.lock:
+            return self.contexts.get(asset)
 
     def get(self, asset):
         with self.lock:
@@ -119,6 +128,9 @@ def make_handler(store, token, finance=None, fomo=None):
     if not isinstance(token,str) or len(token)<32 or not token.isascii() or any(c.isspace() for c in token):
         raise ValueError("Provide a separate random HQ service token (32+ characters)")
     expected = token.encode("ascii")
+    from atlas_hq_diagnostics import Diagnostics
+
+    diagnostics = Diagnostics(store.diagnostics_inputs, store.now)
 
     class Handler(BaseHTTPRequestHandler):
         def version_string(self):
@@ -163,12 +175,14 @@ def make_handler(store, token, finance=None, fomo=None):
                 if finance is None:
                     return self.reply(503, {"error": "Finance data is not configured."})
                 return self.reply(*finance.route(url.query))
-            if url.path != "/v1/oracle":
+            if url.path not in ("/v1/oracle", "/v1/oracle/diagnostics"):
                 return self.reply(404, {"error":"Not found"})
             q = parse_qs(url.query, max_num_fields=1) if url.query.count("&")==0 else {}
             asset = q.get("asset", [""])[0]
             if asset not in ASSETS or set(q) != {"asset"}:
                 return self.reply(400, {"error":"Unsupported asset"})
+            if url.path == "/v1/oracle/diagnostics":
+                return self.reply(*diagnostics.get(asset))
             snapshot = store.get(asset)
             if asset == "BTC":
                 store.note("request", "authorized, snapshot returned" if snapshot else "authorized, no snapshot")
@@ -182,7 +196,7 @@ def make_handler(store, token, finance=None, fomo=None):
     return Handler
 
 
-def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None):
+def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, microflow=False):
     from oracle_contract_data import official_terms
     from oracle_quant_adapter import live_forecast, settlement_call
     from oracle_reversal import Radar
@@ -230,7 +244,21 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None):
                     except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
                         # Shadow research must not suppress the official Oracle snapshot.
                         pass
-                store.put(asset, model)
+                context = None
+                if model["experimental"]["yes"] is not None:
+                    diagnostic_quote = {key:quote[key] for key in ("contract", "status", "event", "yes_bid",
+                                        "yes_ask", "no_bid", "no_ask", "research_book") if key in quote}
+                    if leviathan and "leviathan" in quote:
+                        diagnostic_quote["leviathan"] = quote["leviathan"]
+                    if microflow:
+                        try:
+                            micro = stream.micro_view(terms.ticker, now.timestamp())
+                            if micro:
+                                diagnostic_quote["microflow"] = {key:micro[key] for key in ("source","version","features")}
+                        except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+                            pass
+                    context = (terms, research["source_ms"], ticks, diagnostic_quote, now, reversal, transport)
+                store.put(asset, model, context)
                 if asset == "BTC":
                     if model["index"]["status"] == "fresh":
                         stage = "fresh official REST tick" if transport == "rest" else "fresh official socket tick"
@@ -297,7 +325,9 @@ def main():
     bind = ("0.0.0.0", int(os.environ["PORT"])) if managed else ("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711")))
     with ThreadingHTTPServer(bind,handler) as server:
         leviathan = os.environ.get("ATLAS_LEVIATHAN_SHADOW", "").strip().lower() == "true"
-        stream = KalshiStream(key, pem, reference=True, volume=leviathan).start()
+        microflow = os.environ.get("ATLAS_MICROFLOW_SHADOW", "").strip().lower() == "true"
+        research = leviathan or os.environ.get("ATLAS_QUANT_SHADOW_AUTHORIZED", "").strip().lower() == "true"
+        stream = KalshiStream(key, pem, reference=True, research=research, volume=leviathan or microflow).start()
         spot_streams = {}
         if leviathan and os.environ.get("ATLAS_COINBASE_AUTHORIZED", "").strip().lower() == "true":
             spot_streams["Coinbase"] = CoinbaseStream(volume=True).start()
@@ -307,7 +337,7 @@ def main():
 
         rest = (BenchmarkRest(key,pem)
                 if os.environ.get("ATLAS_CFBENCHMARKS_REST_BACKUP","true").lower() == "true" else None)
-        worker = Thread(target=sampler,args=(stream,store,stop,rest,leviathan,spot_streams),daemon=True)
+        worker = Thread(target=sampler,args=(stream,store,stop,rest,leviathan,spot_streams,microflow),daemon=True)
         worker.start()
         try:
             server.serve_forever()
