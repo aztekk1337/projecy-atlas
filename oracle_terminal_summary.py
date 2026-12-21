@@ -12,6 +12,9 @@ def number(value):
         return None
 
 
+REVERSAL_MARKER_SCHEMA = 1
+
+
 def terminal_summary(asset, terms, market, research, quote, reversal, now, confirmed=None):
     p = number(research.get("probability_yes"))
     if p is not None and not 0 <= p <= 1:
@@ -70,8 +73,13 @@ def terminal_overlays(terms, research, summary, now, quote):
             out["pressure"] = pressure
     timeline = st.session_state.get("oracle_reversal_timeline", {})
     if timeline.get("ticker") == terms.ticker:
-        out["reversals"] = [{"time": int(event["stamp"]), "text": event["state"]}
-                            for event in timeline.get("events", [])]
+        out["reversals"] = [
+            {"time": int(row["stamp"]), "event": row["event"], "text": row["state"],
+             "side": (row["dominant"] if row["event"] == "confirmed"
+                      else {"YES": "NO", "NO": "YES"}.get(row["dominant"]))}
+            for row in timeline.get("events", [])
+            if row.get("event") in ("warning", "confirmed")
+        ]
     call = summary.get("confirmed") or {}
     if call.get("ticker") == terms.ticker and call.get("recorded_at") and call.get("side"):
         out["confirmed"] = {"time": int(utc(call["recorded_at"]).timestamp()), "side": call["side"]}

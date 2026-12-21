@@ -9,7 +9,7 @@ import streamlit as st
 
 from atlas_wing_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
-from oracle_hosted_chart import refresh_contract_ui
+from oracle_hosted_overlays import refresh_contract_ui
 from oracle_ui import oracle_panel
 from market_dashboard import setting
 from oracle_storage import temporary_file_mode

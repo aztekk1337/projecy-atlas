@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 
 from oracle_contract_data import official_terms
 from oracle_terminal import benchmark_chart
-from oracle_terminal_summary import terminal_summary
+from oracle_terminal_summary import terminal_overlays, terminal_summary
 from test_oracle_contract import market
 
 
@@ -44,6 +44,16 @@ class TerminalSummaryTests(TestCase):
         self.assertIsNone(value["volume"])
         self.assertNotEqual(value["quote_status"], "Live")
         self.assertNotIn("side", value["confirmed"])
+
+    def test_overlay_keeps_warning_and_flip_but_not_cancelled_transitions(self):
+        events = [{"stamp": 100, "event": "warning", "state": "Potential NO-to-YES reversal", "dominant": "NO"},
+                  {"stamp": 101, "event": "cancelled", "state": "NO dominant", "dominant": "NO"},
+                  {"stamp": 102, "event": "confirmed", "state": "Confirmed forecast flip to YES", "dominant": "YES"}]
+        timeline = {"oracle_reversal_timeline": {"ticker": self.terms.ticker, "events": events}}
+        with patch("oracle_terminal_summary.st.session_state", timeline):
+            result = terminal_overlays(self.terms, {}, {}, self.now, {})
+        self.assertEqual([(row["event"], row["side"]) for row in result["reversals"]],
+                         [("warning", "YES"), ("confirmed", "YES")])
 
     def test_chart_with_empty_or_stale_ticks_retains_summary(self):
         with patch("oracle_terminal.chart_component") as component:
