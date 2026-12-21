@@ -9,6 +9,7 @@ import streamlit as st
 
 from atlas_wing_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
+from oracle_hosted_compat import refresh_contract_ui
 from oracle_ui import oracle_panel
 from market_dashboard import setting
 from oracle_storage import temporary_file_mode
@@ -39,6 +40,7 @@ st.session_state["_atlas_hosted_file_default"] = True
 if temporary_file_mode(setting):
     st.warning("SQL-free test mode. New Oracle records are temporary and may disappear on restart. "
                "Existing Prisma history is separate and untouched.")
+refresh_contract_ui()
 oracle_panel(production=True)
 
 
