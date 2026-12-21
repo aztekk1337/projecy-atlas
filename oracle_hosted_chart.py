@@ -12,5 +12,5 @@ def refresh_contract_ui():
         module = import_module("oracle_contract_ui")
         # Streamlit Cloud can pull new source without replacing objects already
         # imported by the server. This helper first ships with the fixed UI.
-        if not callable(getattr(module, "terminal_reference_ticks", None)):
+        if not getattr(module, "STABLE_CHART_SLOT", None):
             reload(module)
