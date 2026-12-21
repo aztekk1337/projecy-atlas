@@ -68,6 +68,32 @@ const json=o=>JSON.parse(JSON.stringify(o));
  data.chart_type='trade';data.asset='ETH';data.target=null;data.bars=[{time:100,open:4,high:5,low:3,close:5}];data.price=null;
  await renderTerminal({parentElement,data});assert(get('.oracle-terminal-modes').hidden);assert.equal(state.series.options.lastValueVisible,true);
  assert.equal(get('.oracle-terminal-error').textContent,'');
+
+ // Simulate a phone-width chart and the clustered warnings seen in production.
+ ts.timeToCoordinate=t=>3*(t-100);
+ const packed={asset:'BRTI',chart_type:'index',target:{id:'clustered',price:12},bars:Array.from(
+   {length:96},(_,i)=>({time:i+100,close:i+9})),overlays:{reversals:[
+   {time:106,event:'warning',side:'YES',text:'Potential NO-to-YES reversal'},
+   {time:107,event:'cancelled',side:'NO',text:'NO dominant'},
+   {time:108,event:'warning',side:'YES',text:'Potential NO-to-YES reversal'},
+   {time:109,event:'confirmed',side:'YES',text:'Confirmed forecast flip to YES'},
+   {time:110,event:'warning',side:'NO',text:'Potential YES-to-NO reversal'},
+   {time:133,event:'warning',side:'NO',text:'Potential YES-to-NO reversal'}
+ ]}};
+ state.choice='area';
+ await renderTerminal({parentElement,data:packed});
+ let marks=state.markerLayer.markers;
+ assert.deepEqual(json(marks.map(m=>[m.time,m.shape,m.text??null])),[[109,'circle',null],[133,'circle',null]]);
+ state.crosshair({time:109});
+ assert.match(get('.oracle-reversal-detail').textContent,/Confirmed forecast flip to YES/);
+ state.choice='candles';
+ await renderTerminal({parentElement,data:packed});
+ assert.deepEqual(json(state.markerLayer.markers.map(m=>m.time)),[100,130]);
+ state.overlays.reversal=false;
+ await renderTerminal({parentElement,data:packed});
+ assert.equal(state.markerLayer.markers.length,0);
+ assert(get('.oracle-reversal-detail').hidden);
+
  for(let i=0;i<5;i++) await renderTerminal({parentElement,data:{...data,chart_type:'index',target:{id:'c'+i,price:10}}});
  assert.equal(chartHistory.size,3);
  console.log('Passed index conversion, gap handling, candle aggregation, target and live price labels, incremental updates, controls, marker mapping, stale state, and existing candle fallback.');

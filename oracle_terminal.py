@@ -12,8 +12,9 @@ JAVASCRIPT = Path(__file__).resolve().parent / "static" / "oracle" / "terminal.j
 PAPER_JS = JAVASCRIPT.with_name("paper.js")
 PAPER_HTML = JAVASCRIPT.with_name("paper.html")
 PAPER_CSS = JAVASCRIPT.with_name("paper.css")
+COMPACT_REVERSAL_MARKERS = 1
 chart_component = st.components.v2.component(
-    "atlas_live_chart_paper_auto",
+    "atlas_live_chart_compact_reversals",
     html="""<section class="oracle-terminal-shell" aria-label="Oracle market chart">
     <div class="oracle-terminal-toolbar">
       <div><span class="oracle-terminal-label">ORACLE / MARKET</span>
@@ -84,6 +85,7 @@ chart_component = st.components.v2.component(
     <div class="oracle-terminal-error" role="status"></div>
     <div class="oracle-terminal-signal-strip" hidden>
       <div><span class="oracle-mini-label">REVERSAL</span> <span data-summary="reversal"></span></div>
+      <div class="oracle-reversal-detail" hidden></div>
       <div><span class="oracle-mini-label">QUOTES</span> <span data-summary="quote-status"></span></div>
       <div class="oracle-terminal-recent" hidden><span class="oracle-mini-label">RECENT CALLS</span><span data-summary="recent"></span></div>
       <div data-summary="reason" class="oracle-terminal-reason"></div>
@@ -154,6 +156,8 @@ chart_component = st.components.v2.component(
     .oracle-terminal-signal-strip { display: flex; flex-wrap: wrap; gap: 5px 13px; font-size: .72rem; color: #ded0d9; }
     .oracle-terminal-signal-strip > div { min-width: 0; }
     .oracle-terminal-recent [data-summary="recent"] { margin-left: 4px; letter-spacing: 1px; }
+    .oracle-reversal-detail { flex-basis: 100%; color: #ebcbd8; }
+    .oracle-reversal-detail[hidden] { display: none; }
     .oracle-terminal-reason { flex-basis: 100%; color: #f0b9a3; }
     .oracle-terminal-reason:empty { display:none; }
     .is-contract .oracle-terminal-chart { height: clamp(270px, 42vh, 410px); }

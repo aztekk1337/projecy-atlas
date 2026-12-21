@@ -143,11 +143,13 @@ function initialize(shell, host, latency, api) {
             && (state.priorRight ?? logical.to) < state.bars.size - 1) setFollowing(state, true);
         state.priorRight = logical.to;
         saveViewport(state);
+        refreshMarkers(state);
     };
     scale.subscribeVisibleLogicalRangeChange?.(state.rangeChanged);
     state.crosshair = event => {
         const bar = event.seriesData?.get(state.series);
         const values = bar && ["open", "high", "low", "close"].map(key => bar[key]);
+        showReversalDetail(state, event.time);
         const time = Number.isFinite(event.time) ? new Date(event.time * 1000).toISOString().slice(11, 19) + " UTC" : "";
         shell.querySelector(".oracle-terminal-tooltip").textContent = values?.every(Number.isFinite)
             ? time + "  " + values.map((n, i) => ["O", "H", "L", "C"][i] + " " + formatValue(n, state.precision, state.unit)).join("  ")
@@ -408,13 +410,66 @@ function marker(time, category, text, above = true) {
         text, color: above ? "#f788a3" : "#80e0bc"};
 }
 
+// Show only actual warnings and forecast flips. Use display-space spacing so
+// nearby events never turn into a stack of labels at the current zoom level.
+function compactReversals(state, rows = [], mode) {
+    if (state.overlays.reversal === false) return [];
+    const candidates = [];
+    const scale = state.chart.timeScale();
+    for (const row of rows) {
+        if (!["warning", "confirmed"].includes(row.event) || !Number.isFinite(row.time)) continue;
+        const bucket = mode === "candles" ? Math.floor(row.time / state.aggregate) * state.aggregate : row.time;
+        const time = (mode === "candles" ? [bucket] : [bucket, bucket - 1, bucket - 2, bucket - 3])
+            .find(t => Number.isFinite(state.bars.get(t)?.value ?? state.bars.get(t)?.close));
+        if (time === undefined) continue;
+        candidates.push({row, time, x: scale.timeToCoordinate?.(time)});
+    }
+    // Keep a confirmed flip over a nearby warning. For equal priority use the
+    // more recent event, including when several events land in the same candle.
+    candidates.sort((a, b) => Number(b.row.event === "confirmed") - Number(a.row.event === "confirmed")
+        || b.row.time - a.row.time);
+    const kept = [];
+    for (const point of candidates) {
+        if (kept.some(p => p.time === point.time || (Number.isFinite(p.x) && Number.isFinite(point.x)
+            ? Math.abs(p.x - point.x) < 34 : Math.abs(p.time - point.time) < 20))) continue;
+        kept.push(point);
+    }
+    return kept.map(({row, time}) => ({
+        time, category: "reversal", eventTime: row.time, detail: row.text,
+        position: row.side === "YES" ? "belowBar" : "aboveBar", shape: "circle", size: 0.65,
+        color: row.event === "confirmed" ? "#d0b8ff" : "#ff9d75",
+    }));
+}
+
+function showReversalDetail(state, at) {
+    const detail = state.shell.querySelector(".oracle-reversal-detail");
+    const rows = state.displayedReversals || [];
+    const selected = rows.find(row => row.time === at) || rows.at(-1);
+    detail.hidden = !selected;
+    detail.textContent = selected ? "● " + selected.detail + " · " +
+        new Date(selected.eventTime * 1000).toISOString().slice(11, 19) + " UTC" : "";
+    if (selected) detail.style.color = selected.color;
+}
+
+function refreshMarkers(state) {
+    if (!state.data || !state.markerLayer) return;
+    const index = state.data.chart_type === "index";
+    const markerData = chartMarkers(state, state.data, index ? state.source : "trades", state.mode);
+    const serial = JSON.stringify(markerData);
+    if (serial === state.markers) return;
+    // Keep event details in HTML below the plot, not in the TradingView canvas.
+    state.displayedReversals = markerData.filter(item => item.category === "reversal");
+    state.markerLayer.setMarkers(markerData.map(({detail, eventTime, ...mark}) => mark));
+    state.markers = serial;
+    showReversalDetail(state);
+}
+
 function chartMarkers(state, data, source, mode) {
     if (source === "trades") return (data.markers || []).filter(item => state.bars.has(item.time));
     let events = source === "index" && state.overlays.leviathan !== false
         ? (data.markers || []).slice() : [];
     const overlays = data.overlays || {};
-    if (state.overlays.reversal !== false)
-        events.push(...(overlays.reversals || []).map(row => marker(row.time, "reversal", row.text)));
+    events.push(...compactReversals(state, overlays.reversals, mode));
     if (state.overlays.confirmed !== false && overlays.confirmed)
         events.push(marker(overlays.confirmed.time, "confirmed", "Oracle " + overlays.confirmed.side,
             overlays.confirmed.side === "NO"));
@@ -433,6 +488,7 @@ function chartMarkers(state, data, source, mode) {
         }
     }
     return events.map(item => {
+        if (item.category === "reversal") return item;
         if (!item.category && mode === "candles")
             return {...item, time: Math.floor(item.time / state.aggregate) * state.aggregate};
         if (!item.category) return item;
@@ -588,12 +644,7 @@ function draw(state, data) {
     pressure.hidden = state.overlays.leviathan === false || !Number.isFinite(flow);
     pressure.textContent = pressure.hidden ? "" : flow === 0 ? "Leviathan · Balanced Kalshi trade flow"
         : `Leviathan · ${Math.abs(flow * 100).toFixed(0)}% ${flow > 0 ? "YES" : "NO"} trade imbalance · 5s`;
-    const markerData = chartMarkers(state, data, source, mode);
-    const markers = JSON.stringify(markerData);
-    if (markers !== state.markers) {
-        state.markerLayer.setMarkers(markerData);
-        state.markers = markers;
-    }
+    refreshMarkers(state);
     const price = state.shell.querySelector(".oracle-terminal-price");
     const delta = state.shell.querySelector(".oracle-terminal-delta");
     const status = state.shell.querySelector(".oracle-terminal-status");
