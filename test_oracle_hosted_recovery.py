@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 
-from oracle_hosted_overlays import refresh_contract_ui
+from oracle_hosted_recovery import refresh_contract_ui
 
 
 class HostedOverlaysTests(TestCase):
@@ -21,9 +21,10 @@ class HostedOverlaysTests(TestCase):
                 summary.REVERSAL_MARKER_SCHEMA = 1
             elif module is ui:
                 ui.benchmark_chart = chart.benchmark_chart
+                ui.REFERENCE_CONTINUITY = 1
 
-        with patch("oracle_hosted_overlays.import_module", side_effect=modules.__getitem__), \
-                patch("oracle_hosted_overlays.reload", side_effect=swap) as reload:
+        with patch("oracle_hosted_recovery.import_module", side_effect=modules.__getitem__), \
+                patch("oracle_hosted_recovery.reload", side_effect=swap) as reload:
             refresh_contract_ui()
             refresh_contract_ui()
         self.assertEqual([call.args[0] for call in reload.call_args_list], [chart, summary, ui])

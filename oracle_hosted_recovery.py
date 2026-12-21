@@ -17,6 +17,6 @@ def refresh_contract_ui():
             reload(summary)
         ui = import_module("oracle_contract_ui")
         # A warm Python process may still hold functions imported by name.
-        if (not getattr(ui, "STABLE_CHART_SLOT", None)
+        if (not getattr(ui, "REFERENCE_CONTINUITY", None)
                 or getattr(ui, "benchmark_chart", None) is not chart.benchmark_chart):
             reload(ui)
