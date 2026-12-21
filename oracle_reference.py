@@ -119,7 +119,13 @@ class ReferenceSubscriptions:
                                 "window": payload.get("last_60s_windowed_average_15min") if kind == CHANNEL else None})
             return True
 
-    def view(self, index, now, limit=360):
+    def view(self, index, now):
+        return self._view(index, now, 360)
+
+    def chart_view(self, index, now):
+        return self._view(index, now, 960)
+
+    def _view(self, index, now, limit):
         with self.lock:
             values = self.ticks.get((CHANNEL, index))
             from atlas_feed_watchdog import ReferenceWatchdog

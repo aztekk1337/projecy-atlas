@@ -76,7 +76,9 @@ def contract_panel(asset, kalshi_only=False):
     stream, reference_status = reference_connection_status()
     if terms and stream:
         if kalshi_only:
-            chart_ticks = stream.reference_ticks(terms.index, utc_now(), limit=960)
+            # Streamlit can retain pre-upgrade socket objects across code reloads.
+            read_chart = getattr(stream, "reference_chart_ticks", stream.reference_ticks)
+            chart_ticks = read_chart(terms.index, utc_now())
             ticks = chart_ticks[-360:]
         else:
             ticks = stream.reference_ticks(terms.index, utc_now())
