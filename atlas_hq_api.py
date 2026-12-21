@@ -1,0 +1,181 @@
+"""Read-only Oracle service for a native Atlas HQ frontend.
+
+This process never starts collectors that write history, cash balances, or alerts.
+The listener is local-only; production must put authenticated HTTPS in front.
+"""
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
+import json
+import math
+import os
+from threading import Event, Lock, Thread
+import time
+from urllib.parse import parse_qs, urlsplit
+
+ASSETS = ("BTC", "ETH", "SOL", "XRP")
+
+
+def price(value):
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        return None
+    return value
+
+
+def wire_snapshot(asset, terms, ticks, research, now, transport="websocket"):
+    at = now.timestamp()
+    start = int(terms.opened.timestamp() * 1000)
+    bars = [{"time_ms": p["source_ms"], "value": float(p["price"])}
+            for p in ticks if type(p.get("source_ms")) is int and start <= p["source_ms"] <= at * 1000
+            and price(p.get("price")) is not None]
+    bars = list({p["time_ms"]: p for p in sorted(bars, key=lambda p:p["time_ms"])}.values())[-900:]
+    last = bars[-1] if bars else None
+    fresh = last is not None and 0 <= at - last["time_ms"] / 1000 <= 3
+    yes = research.get("probability_yes") if fresh else None
+    return {"schema": 1, "mode": "live", "asset": asset,
+            "market": terms.as_record(), "observed_at_ms": int(at * 1000), "transport": transport,
+            "index": {"status": "fresh" if fresh else "waiting",
+                      "value": last["value"] if fresh else None,
+                      "source_ms": last["time_ms"] if last else None,
+                      "series": bars},
+            "experimental": {"yes": yes if type(yes) in (float,int) and 0 <= yes <= 1 else None,
+                             "status": "experimental" if yes is not None else "waiting"}}
+
+
+class SnapshotStore:
+    def __init__(self, now=time.time):
+        self.now, self.lock, self.rows = now, Lock(), {}
+
+    def put(self, asset, body):
+        with self.lock:
+            if body is None:
+                self.rows.pop(asset, None)
+            else:
+                self.rows[asset] = body
+
+    def get(self, asset):
+        with self.lock:
+            body = self.rows.get(asset)
+        if body is None or not 0 <= self.now()*1000 - body["observed_at_ms"] <= 3500:
+            return None
+        source = body["index"]["source_ms"]
+        if source is None or not 0 <= self.now()*1000 - source <= 3000:
+            return {**body, "index": {**body["index"], "status":"waiting", "value":None},
+                    "experimental":{"yes":None,"status":"waiting"}}
+        return body
+
+
+def make_handler(store, token):
+    if not isinstance(token,str) or len(token)<32 or not token.isascii() or any(c.isspace() for c in token):
+        raise ValueError("Provide a separate random HQ service token (32+ characters)")
+    expected = ("Bearer " + token).encode("ascii")
+
+    class Handler(BaseHTTPRequestHandler):
+        def version_string(self):
+            return "Atlas-HQ"
+
+        def log_message(self, *_args):
+            pass
+
+        def reply(self, code, data):
+            body = json.dumps(data, allow_nan=False, separators=(",",":")).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "private, no-store")
+            self.send_header("X-Robots-Tag", "noindex, nofollow")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def do_GET(self):
+            presented = self.headers.get("Authorization","").encode("utf-8")
+            if not hmac.compare_digest(presented, expected):
+                return self.reply(401, {"error":"Unauthorized"})
+            url = urlsplit(self.path)
+            if url.path == "/v1/status":
+                return self.reply(200,{"schema":1,"oracle_assets":list(ASSETS),"read_only":True})
+            if url.path != "/v1/oracle":
+                return self.reply(404, {"error":"Not found"})
+            q = parse_qs(url.query, max_num_fields=1) if url.query.count("&")==0 else {}
+            asset = q.get("asset", [""])[0]
+            if asset not in ASSETS or set(q) != {"asset"}:
+                return self.reply(400, {"error":"Unsupported asset"})
+            snapshot = store.get(asset)
+            return self.reply(200, snapshot) if snapshot is not None else self.reply(503, {"error":"No fresh snapshot"})
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            self.reply(405, {"error":"Read-only endpoint"})
+
+    return Handler
+
+
+def sampler(stream, store, stop, rest=None):
+    from oracle_contract_data import official_terms
+    from oracle_quant_adapter import live_forecast
+
+    while not stop.is_set():
+        for asset in ASSETS:
+            try:
+                quote = stream.view(asset)
+                now = datetime.now(timezone.utc)
+                terms = official_terms(asset, quote.get("contract"))
+                if terms is None or not terms.opened <= now < terms.closes:
+                    store.put(asset, None)
+                    continue
+                ticks = stream.reference_chart_ticks(terms.index, now)
+                research = live_forecast(terms, ticks, now, simulate=False)
+                transport = "websocket"
+                if asset == "BTC" and rest and (not ticks or (research.get("warmup_ticks") is not None
+                                                        and (terms.closes - now).total_seconds() > 60)):
+                    from oracle_reference_rest import merge_verified_ticks
+
+                    rest_ticks, _status = rest.view()
+                    at = datetime.now(timezone.utc)
+                    combined, mismatch = merge_verified_ticks(ticks, rest_ticks, at.timestamp())
+                    if not mismatch and any(t.get("transport") == "CF Benchmarks REST" for t in combined):
+                        ticks, now, transport = combined, at, "rest"
+                        research = (live_forecast(terms, ticks, now, simulate=False)
+                                    if (terms.closes - now).total_seconds() > 60 else {})
+                store.put(asset, wire_snapshot(asset, terms, ticks, research, now, transport))
+            except (AttributeError, ArithmeticError, TypeError, ValueError, KeyError):
+                # Fail closed; an old payload expires instead of presenting a stale quote.
+                continue
+        stop.wait(.8)
+
+
+def main():
+    for name in ("ATLAS_KALSHI_AUTHORIZED", "ATLAS_CFBENCHMARKS_AUTHORIZED"):
+        if os.environ.get(name,"").lower()!="true":
+            raise SystemExit("This service requires existing authorized Kalshi and CF Benchmarks access.")
+    token = os.environ.get("ATLAS_HQ_SERVICE_TOKEN")
+    store, stop = SnapshotStore(), Event()
+    handler = make_handler(store,token)
+    key, pem = (os.environ.get(k) for k in ("ATLAS_KALSHI_KEY_ID","ATLAS_KALSHI_PRIVATE_KEY"))
+    if not key or not pem:
+        raise SystemExit("Configure the existing Kalshi credentials in the host secret manager.")
+    from market_streams import KalshiStream
+
+    with ThreadingHTTPServer(("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711"))),handler) as server:
+        stream = KalshiStream(key,pem.replace("\\n","\n"),reference=True).start()
+        from oracle_reference_rest import BenchmarkRest
+
+        rest = (BenchmarkRest(key,pem)
+                if os.environ.get("ATLAS_CFBENCHMARKS_REST_BACKUP","true").lower() == "true" else None)
+        worker = Thread(target=sampler,args=(stream,store,stop,rest),daemon=True)
+        worker.start()
+        try:
+            server.serve_forever()
+        finally:
+            stop.set()
+            stream.stop.set()
+            worker.join(timeout=3)
+            if rest:
+                rest.pool.shutdown(wait=False, cancel_futures=True)
+
+
+if __name__=="__main__":
+    main()
