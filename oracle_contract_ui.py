@@ -26,6 +26,7 @@ from oracle_terminal import benchmark_chart, waiting_chart
 from oracle_terminal_expansion_ui import opening_card, terminal_flow_panel
 
 REFERENCE_CONTINUITY = 1
+REFERENCE_REST_BACKUP = 1
 STABLE_CHART_SLOT = "atlas_live_contract_chart"
 
 
@@ -69,6 +70,28 @@ def terminal_reference_ticks(stream, index, now, chart=False):
             except (AttributeError, TypeError, ValueError):
                 pass
         return [], "Official reference feed is temporarily unavailable. Waiting for a compatible feed snapshot."
+
+
+@st.cache_resource(max_entries=1, show_spinner=False)
+def benchmark_rest(key_id, pem):
+    from oracle_reference_rest import BenchmarkRest
+
+    return BenchmarkRest(key_id, pem)
+
+
+def official_rest_view(terms):
+    if (not terms or terms.index != "BRTI"
+            or not server_opt_in("ATLAS_KALSHI_AUTHORIZED")
+            or not server_opt_in("ATLAS_CFBENCHMARKS_AUTHORIZED")
+            or setting("ATLAS_CFBENCHMARKS_REST_BACKUP", "true") != "true"):
+        return [], None
+    key_id, pem = setting("ATLAS_KALSHI_KEY_ID"), setting("ATLAS_KALSHI_PRIVATE_KEY")
+    if not key_id or not pem:
+        return [], "REST backup requires existing Kalshi API credentials"
+    try:
+        return benchmark_rest(key_id, pem).view()
+    except (ValueError, TypeError):
+        return [], "REST backup credentials could not be loaded"
 
 
 @st.fragment(run_every="1s")
@@ -132,6 +155,26 @@ def contract_panel(asset, kalshi_only=False):
         if (confirmed and confirmed["label"] in ("WAITING", "OBSERVING", "CONFIRMING")
                 and research.get("probability_yes") is None and reference_status and not ticks):
             confirmed = {**confirmed, "label": "FEED WAIT", "detail": f"CF Benchmarks · {reference_status}"}
+        rest_ticks, rest_status, using_rest = [], None, False
+        if not chart_ticks or (terms and research.get("warmup_ticks") is not None
+                               and (terms.closes - forecast_at).total_seconds() > 60):
+            rest_ticks, rest_status = official_rest_view(terms)
+        if rest_ticks:
+            from oracle_reference_rest import merge_verified_ticks
+
+            forecast_at = utc_now()
+            combined, mismatch = merge_verified_ticks(ticks, rest_ticks, forecast_at.timestamp())
+            if mismatch:
+                rest_status = "REST and WebSocket values did not match; using WebSocket only"
+            elif any(item.get("transport") == "CF Benchmarks REST" for item in combined):
+                # Final-minute calculations need official settlement-window fields, not
+                # just prices. Keep confirmed calls, archives and reversals socket-only.
+                using_rest = True
+                if (terms.closes - forecast_at).total_seconds() > 60:
+                    preview, forecast_at = render_live_math(terms, combined, quote, display=False)
+                    preview["reason"] = "REST backup · " + str(preview.get("reason") or "experimental estimate")
+                    research = preview
+                chart_ticks = combined
         summary = terminal_summary(asset, terms, market, research, quote, reversal, forecast_at, confirmed)
     else:
         with st.container(key="oracle_forecast_summary"):
@@ -171,7 +214,10 @@ def contract_panel(asset, kalshi_only=False):
 
             overlays = terminal_overlays(terms, research, summary, forecast_at, quote)
             with chart_slot:
-                benchmark_chart(terms, chart_ticks, marker_state, summary=summary, now=forecast_at, overlays=overlays)
+                benchmark_chart(terms, chart_ticks, None if using_rest else marker_state,
+                                summary=summary, now=forecast_at, overlays=overlays)
+                if rest_status:
+                    st.caption(f"Official BTC REST backup{' in use' if using_rest else ''} · {rest_status}")
         else:
             st.warning("Verified contract terms unavailable. Waiting for official chart data.")
             with chart_slot:
