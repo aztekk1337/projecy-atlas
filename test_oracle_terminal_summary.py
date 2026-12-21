@@ -50,7 +50,7 @@ class TerminalSummaryTests(TestCase):
                   {"stamp": 101, "event": "cancelled", "state": "NO dominant", "dominant": "NO"},
                   {"stamp": 102, "event": "confirmed", "state": "Confirmed forecast flip to YES", "dominant": "YES"}]
         timeline = {"oracle_reversal_timeline": {"ticker": self.terms.ticker, "events": events}}
-        with patch("oracle_terminal_summary.st.session_state", timeline):
+        with patch("streamlit.session_state", timeline):
             result = terminal_overlays(self.terms, {}, {}, self.now, {})
         self.assertEqual([(row["event"], row["side"]) for row in result["reversals"]],
                          [("warning", "YES"), ("confirmed", "YES")])
