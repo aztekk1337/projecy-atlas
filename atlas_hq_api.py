@@ -45,6 +45,23 @@ def wire_snapshot(asset, terms, ticks, research, now, transport="websocket"):
 class SnapshotStore:
     def __init__(self, now=time.time):
         self.now, self.lock, self.rows = now, Lock(), {}
+        self.audit = {}
+        self.status = "starting"
+
+    def note(self, category, outcome):
+        # Only enumerated operator diagnostics. Never print headers, secrets,
+        # prices, exception messages, or raw upstream payloads.
+        with self.lock:
+            if category == "feed":
+                self.status = outcome
+            previous, at = self.audit.get(category, (None, 0))
+            now = self.now()
+            if previous == outcome and now - at < 45:
+                return
+            if previous is not None and now - at < 12:
+                return
+            self.audit[category] = outcome, now
+        print(f"Atlas HQ BTC {category}: {outcome}", flush=True)
 
     def put(self, asset, body):
         with self.lock:
@@ -94,6 +111,8 @@ def make_handler(store, token):
                 return self.reply(200, {"status":"ok"})
             presented = self.headers.get("Authorization","").encode("utf-8")
             if not hmac.compare_digest(presented, expected):
+                if self.path.startswith("/v1/oracle?"):
+                    store.note("request", "service authorization rejected")
                 return self.reply(401, {"error":"Unauthorized"})
             url = urlsplit(self.path)
             if url.path == "/v1/status":
@@ -105,6 +124,8 @@ def make_handler(store, token):
             if asset not in ASSETS or set(q) != {"asset"}:
                 return self.reply(400, {"error":"Unsupported asset"})
             snapshot = store.get(asset)
+            if asset == "BTC":
+                store.note("request", "authorized, snapshot returned" if snapshot else "authorized, no snapshot")
             return self.reply(200, snapshot) if snapshot is not None else self.reply(503, {"error":"No fresh snapshot"})
 
         do_HEAD = do_GET
@@ -127,24 +148,46 @@ def sampler(stream, store, stop, rest=None):
                 terms = official_terms(asset, quote.get("contract"))
                 if terms is None or not terms.opened <= now < terms.closes:
                     store.put(asset, None)
+                    if asset == "BTC":
+                        error = quote.get("error")
+                        stage = ("Kalshi REST discovery or socket error" if error else
+                                 "market terms did not validate" if quote.get("contract") else
+                                 "waiting for Kalshi market discovery")
+                        if error in ("HTTP 401", "HTTP 403"):
+                            stage = "Kalshi rejected WebSocket credentials"
+                        store.note("feed",stage)
                     continue
                 ticks = stream.reference_chart_ticks(terms.index, now)
                 research = live_forecast(terms, ticks, now, simulate=False)
                 transport = "websocket"
+                rest_status = None
                 if asset == "BTC" and rest and (not ticks or (research.get("warmup_ticks") is not None
                                                         and (terms.closes - now).total_seconds() > 60)):
                     from oracle_reference_rest import merge_verified_ticks
 
-                    rest_ticks, _status = rest.view()
+                    rest_ticks, rest_status = rest.view()
                     at = datetime.now(timezone.utc)
                     combined, mismatch = merge_verified_ticks(ticks, rest_ticks, at.timestamp())
                     if not mismatch and any(t.get("transport") == "CF Benchmarks REST" for t in combined):
                         ticks, now, transport = combined, at, "rest"
                         research = (live_forecast(terms, ticks, now, simulate=False)
                                     if (terms.closes - now).total_seconds() > 60 else {})
-                store.put(asset, wire_snapshot(asset, terms, ticks, research, now, transport))
+                model = wire_snapshot(asset, terms, ticks, research, now, transport)
+                store.put(asset, model)
+                if asset == "BTC":
+                    if model["index"]["status"] == "fresh":
+                        stage = "fresh official REST tick" if transport == "rest" else "fresh official socket tick"
+                    elif rest_status == "REST access denied by Kalshi":
+                        stage = "Kalshi denied REST and socket had no fresh tick"
+                    elif rest_status and rest_status.startswith("REST unavailable (HTTP"):
+                        stage = "REST unavailable and socket had no fresh tick"
+                    else:
+                        stage = "no fresh official BTC tick"
+                    store.note("feed",stage)
             except (AttributeError, ArithmeticError, TypeError, ValueError, KeyError):
                 # Fail closed; an old payload expires instead of presenting a stale quote.
+                if asset == "BTC":
+                    store.note("feed","sample could not be assembled")
                 continue
         stop.wait(.8)
 
