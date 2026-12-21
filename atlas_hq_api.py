@@ -230,6 +230,32 @@ def sampler(stream, store, stop, rest=None):
         stop.wait(.8)
 
 
+def normalize_kalshi_pem(value):
+    import re
+    import textwrap
+    from cryptography.hazmat.primitives.serialization import load_pem_private_key
+    from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+
+    raw = value.strip().lstrip("\ufeff").strip()
+    if len(raw) >= 2 and raw[0] in "\"'" and raw[0] == raw[-1]:
+        raw = raw[1:-1].strip()
+    raw = raw.replace("\\r", "\r").replace("\\n", "\n")
+    raw = raw.strip()
+    match = re.fullmatch(r"-----BEGIN ((?:RSA )?PRIVATE KEY)-----\s*([a-zA-Z0-9+/=\s]+?)\s*-----END \1-----", raw)
+    if not match:
+        raise SystemExit("ATLAS_KALSHI_PRIVATE_KEY needs the full original PEM including both boundary lines.")
+    label, data = match.groups()
+    body = "\n".join(textwrap.wrap("".join(data.split()), 64))
+    pem = f"-----BEGIN {label}-----\n{body}\n-----END {label}-----\n"
+    try:
+        key = load_pem_private_key(pem.encode("ascii"), password=None)
+        if not isinstance(key, RSAPrivateKey):
+            raise ValueError()
+    except (TypeError, ValueError):
+        raise SystemExit("ATLAS_KALSHI_PRIVATE_KEY is not a valid unencrypted Kalshi RSA key.") from None
+    return pem
+
+
 def main():
     for name in ("ATLAS_KALSHI_AUTHORIZED", "ATLAS_CFBENCHMARKS_AUTHORIZED"):
         if os.environ.get(name,"").lower()!="true":
@@ -240,6 +266,7 @@ def main():
     key, pem = (os.environ.get(k) for k in ("ATLAS_KALSHI_KEY_ID","ATLAS_KALSHI_PRIVATE_KEY"))
     if not key or not pem:
         raise SystemExit("Configure the existing Kalshi credentials in the host secret manager.")
+    pem = normalize_kalshi_pem(pem)
     from market_streams import KalshiStream
 
     # Managed Render ingress terminates HTTPS and forwards to PORT. All data
@@ -247,7 +274,7 @@ def main():
     managed = os.environ.get("RENDER") == "true"
     bind = ("0.0.0.0", int(os.environ["PORT"])) if managed else ("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711")))
     with ThreadingHTTPServer(bind,handler) as server:
-        stream = KalshiStream(key,pem.replace("\\n","\n"),reference=True).start()
+        stream = KalshiStream(key,pem,reference=True).start()
         from oracle_reference_rest import BenchmarkRest
 
         rest = (BenchmarkRest(key,pem)
