@@ -49,6 +49,24 @@ def contract_model(path, asset, _archive):
     return train(_archive.samples.values(), _archive.settled(), asset)
 
 
+def terminal_reference_ticks(stream, index, now, chart=False):
+    """Read through either socket generation during a Streamlit code reload."""
+    read_chart = getattr(stream, "reference_chart_ticks", None) if chart else None
+    try:
+        rows = (read_chart if callable(read_chart) else stream.reference_ticks)(index, now)
+        return list(rows), None
+    except TypeError:
+        # A cached socket wrapper can forward an unsupported keyword to an
+        # older subscription instance. Read that same subscription directly.
+        subscription = getattr(stream, "reference", None)
+        if getattr(stream, "connected", False) is True and subscription is not None:
+            try:
+                return list(subscription.view(index, now)), None
+            except (AttributeError, TypeError, ValueError):
+                pass
+        return [], "Official reference feed is temporarily unavailable. Waiting for a compatible feed snapshot."
+
+
 @st.fragment(run_every="1s")
 def contract_panel(asset, kalshi_only=False):
     chart_slot = st.empty() if kalshi_only else None
@@ -74,14 +92,13 @@ def contract_panel(asset, kalshi_only=False):
     terms = official_terms(asset, market)
     ticks = chart_ticks = []
     stream, reference_status = reference_connection_status()
+    reference_error = None
     if terms and stream:
-        if kalshi_only:
-            # Streamlit can retain pre-upgrade socket objects across code reloads.
-            read_chart = getattr(stream, "reference_chart_ticks", stream.reference_ticks)
-            chart_ticks = read_chart(terms.index, utc_now())
-            ticks = chart_ticks[-360:]
-        else:
-            ticks = stream.reference_ticks(terms.index, utc_now())
+        chart_ticks, reference_error = terminal_reference_ticks(stream, terms.index, utc_now(), chart=kalshi_only)
+        ticks = chart_ticks[-360:] if kalshi_only else chart_ticks
+        if reference_error:
+            reference_status = reference_error
+            st.caption(reference_error)
     micro = None
     if terms and stream and server_opt_in("ATLAS_MICROFLOW_SHADOW"):
         try:
@@ -90,7 +107,7 @@ def contract_panel(asset, kalshi_only=False):
                 quote["microflow"] = {field: micro[field] for field in ("source", "version", "features")}
         except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
             micro = None
-    if terms and stream and not ticks:
+    if terms and stream and not ticks and not reference_error:
         diagnostics = stream.reference_diagnostics(terms.index, utc_now())
         if diagnostics:
             reference_status = diagnostics[0]["Status"]

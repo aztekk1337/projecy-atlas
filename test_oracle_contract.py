@@ -171,3 +171,33 @@ class ContractTests(TestCase):
         self.assertFalse(list(app.exception), [error.message for error in app.exception])
         self.assertEqual(stream.index, "BRTI")
         self.assertEqual(len(chart.call_args.args[1]), 60)
+
+    def test_live_chart_survives_mixed_socket_and_subscription_versions(self):
+        class OriginalSubscription:
+            def view(self, index, now):
+                return ticks(now)
+
+        class MixedStream:
+            connected = True
+
+            def __init__(self, reference):
+                self.reference = reference
+
+            def reference_ticks(self, index, now, limit=360):
+                return self.reference.view(index, now, limit=limit)
+
+        quote = {"contract": market(utc_now()), "status": "Live"}
+        for subscription, count in ((OriginalSubscription(), 60), (Mock(view=Mock(side_effect=TypeError)), 0)):
+            with self.subTest(reference_available=bool(subscription)):
+                stream = MixedStream(subscription)
+                with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+                     patch("oracle_contract_ui.reference_connection_status", return_value=(stream, None)), \
+                     patch("oracle_contract_ui.server_opt_in", return_value=False), \
+                     patch("oracle_contract_ui.benchmark_chart") as chart:
+                    app = AppTest.from_string(
+                        "from oracle_contract_ui import contract_panel\ncontract_panel('BTC', kalshi_only=True)"
+                    ).run()
+                self.assertFalse(list(app.exception), [error.message for error in app.exception])
+                self.assertEqual(len(chart.call_args.args[1]), count)
+                if not count:
+                    self.assertTrue(any("Waiting for a compatible feed snapshot" in item.value for item in app.caption))
