@@ -22,3 +22,9 @@ Target: Aztekk Digital's owner-only /admin/atlas/ becomes the dashboard. Keep th
 | Cutover | Switch only after comparison; confirm scanning with all tabs closed, verify host reboot and persistent-volume recovery, and retain old service as rollback |
 
 This patch does not provision a host, deploy the HQ connector, reconfigure live services, transfer account state, or retire Streamlit Cloud.
+
+## No-card staging target: Render Free
+
+The draft includes a Render Free web-service Blueprint for the lightweight Oracle API only. It creates no database, paid disk, background-worker service, or keepalive. Render ingress is HTTPS; /healthz reveals no market data, and all Oracle routes require the separate bearer secret. Set credentials in Render's secret form, never in the repo or chat. Before creating, verify the chosen instance is Free and no payment method is requested. Turn off the setup if billing verification requires a card. Do not use the free host's ephemeral disk for Atlas's original history or paper balances, and do not retire Streamlit to start a new empty account.
+
+Documented constraint: the Free service can sleep after 15 minutes without inbound traffic. It wakes on the next real request and can take about a minute. Treat wake-up and absent data as unavailable, not live; do not use automated pings to keep it awake. Authenticated market access and live model parity require an actual deployment test. The Blueprint's branch is intentionally the migration branch for staging; change deliberately at cutover.
