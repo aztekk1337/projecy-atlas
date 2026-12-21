@@ -5,6 +5,7 @@ import math
 import random
 import time
 
+ORDERED_REFERENCE_RECOVERY = 1
 PRIMARY = "cfbenchmarks_value"
 FAST = "cfbenchmarks_value_5hz"
 
@@ -40,6 +41,17 @@ class ReferenceWatchdog:
                     "generation": None, "since": mono, "attempts": 0,
                     "recoveries": 0, "next_retry": mono, "reason": "Starting",
                     "last_recovery": None, "healthy_since": None})
+                retirement = getattr(ref, "retiring", {}).get(channel)
+                if retirement:
+                    command, _ = retirement
+                    if state.get("retire_command") != command:
+                        state.update(retire_command=command, retire_since=mono)
+                    if mono - state["retire_since"] >= 10:
+                        state.update(reason="Missing unsubscribe acknowledgement", healthy_since=None)
+                        return Recovery(channel, state["reason"], "reconnect", ())
+                    state.update(reason="Waiting for unsubscribe acknowledgement", healthy_since=None)
+                    continue
+                state.pop("retire_command", None)
                 sids = tuple(sorted(sid for sid, kind in ref.sids.items() if kind == channel))
                 generation = (ref.requested.get(channel), sids)
                 if state["generation"] != generation:
@@ -116,8 +128,13 @@ def resubscribe_reference(ref, action, send, now):
     channel = action.channel
     with ref.lock:
         sids = [sid for sid, kind in ref.sids.items() if kind == channel]
+        retiring = ref.__dict__.setdefault("retiring", {})
+        if channel in retiring:
+            return
         if sids:
-            send("unsubscribe", {"sids": sids})
+            retire_id = send("unsubscribe", {"sids": sids})
+            retiring[channel] = (retire_id, set(sids))
+            ref.requested[channel] = now
         for sid in sids:
             ref.sids.pop(sid, None)
             ref.seq.pop(sid, None)
@@ -130,7 +147,8 @@ def resubscribe_reference(ref, action, send, now):
         for key in list(ref.ticks):
             if key[0] == channel:
                 del ref.ticks[key]
-        ref.subscribe(channel, send, now)
+        if not sids:
+            ref.subscribe(channel, send, now)
 
 
 def queue_runtime_health(publisher, now):
