@@ -545,10 +545,16 @@ class KalshiStream(MarketSocket):
                         flow = self.book_flow.setdefault(ticker, deque(maxlen=256))
                         flow.append((observation["source"], received, order_flow(previous_top, latest_top)))
 
-    def reference_ticks(self, index, now, limit=360):
+    def reference_ticks(self, index, now):
         if self.reference is None or not self.connected:
             return []
-        return self.reference.view(index, now, limit=limit)
+        return self.reference.view(index, now)
+
+    def reference_chart_ticks(self, index, now):
+        if self.reference is None or not self.connected:
+            return []
+        read = getattr(self.reference, "chart_view", self.reference.view)
+        return read(index, now)
 
     def reference_diagnostics(self, index, now):
         if self.reference is None:

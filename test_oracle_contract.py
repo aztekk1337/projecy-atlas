@@ -152,3 +152,22 @@ class ContractTests(TestCase):
         self.assertEqual(sum(m.label == "Time left" for m in app.metric), 1)
         self.assertEqual(next(m.value for m in app.metric if m.label == "Experimental YES"), "Unavailable")
         self.assertIn("**YES** 4.0¢ / 5.0¢", [item.value for item in app.caption])
+
+    def test_live_chart_accepts_a_cached_stream_with_the_original_signature(self):
+        class CachedStream:
+            def reference_ticks(self, index, now):
+                self.index = index
+                return ticks(now)
+
+        stream = CachedStream()
+        quote = {"contract": market(utc_now()), "status": "Live"}
+        with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.reference_connection_status", return_value=(stream, None)), \
+             patch("oracle_contract_ui.server_opt_in", return_value=False), \
+             patch("oracle_contract_ui.benchmark_chart") as chart:
+            app = AppTest.from_string(
+                "from oracle_contract_ui import contract_panel\ncontract_panel('BTC', kalshi_only=True)"
+            ).run()
+        self.assertFalse(list(app.exception), [error.message for error in app.exception])
+        self.assertEqual(stream.index, "BRTI")
+        self.assertEqual(len(chart.call_args.args[1]), 60)

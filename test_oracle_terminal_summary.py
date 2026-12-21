@@ -62,7 +62,7 @@ class TerminalSummaryTests(TestCase):
         stream = Mock()
         stream.reference_diagnostics.return_value = []
         at = self.now.timestamp()
-        stream.reference_ticks.return_value = [
+        stream.reference_chart_ticks.return_value = [
             {"source_ms": int((at - 60 + i - .2)*1000), "received": at-60+i-.1,
              "price": 50000 + (i%3)*1.2} for i in range(61)]
         locked = {"label": "DOWN", "side": "NO", "confidence": .7, "entry": .5, "edge": .03}
@@ -75,6 +75,8 @@ class TerminalSummaryTests(TestCase):
             app = AppTest.from_string("from oracle_contract_ui import contract_panel\ncontract_panel('BTC', kalshi_only=True)").run()
         self.assertFalse(list(app.exception))
         self.assertEqual(chart.call_count, 1)
+        stream.reference_chart_ticks.assert_called_once_with("BRTI", self.now)
+        stream.reference_ticks.assert_not_called()
         summary = chart.call_args.kwargs["summary"]
         self.assertEqual(summary["confirmed"]["side"], "NO")
         self.assertIsNotNone(summary["probability_yes"])
