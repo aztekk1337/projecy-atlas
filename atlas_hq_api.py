@@ -42,6 +42,34 @@ def wire_snapshot(asset, terms, ticks, research, now, transport="websocket"):
                              "status": "experimental" if yes is not None else "waiting"}}
 
 
+def enrich(model, terms, research, quote, reversal, now, classify):
+    # Only publish observations from this contract and this reference tick.
+    est = model["experimental"]
+    if research.get("source_ms") != model["index"]["source_ms"] or now >= terms.closes:
+        est.update(yes=None, status="waiting")
+    p = est["yes"]
+    lean = classify(p)
+    if lean == "NEUTRAL":
+        lean = "WEAK YES" if p > .5 else "WEAK NO" if p < .5 else "NEUTRAL"
+    est.update(lean=lean, warmup=research.get("warmup_ticks"),
+               reversal=reversal.get("state") if p is not None and model["transport"] == "websocket" else None)
+    event = quote.get("event") or {}
+    source, received = price(event.get("source")), price(event.get("received"))
+    at = now.timestamp()
+    if (quote.get("status") == "Live" and (quote.get("contract") or {}).get("ticker") == terms.ticker
+            and source and received and at - 3 <= source <= received <= at):
+        model["book"] = {"time": int(source*1000)}
+        for key in ("yes_bid", "yes_ask", "no_bid", "no_ask"):
+            v = quote.get(key)
+            if type(v) in (float, int) and 0 <= v <= 1:
+                model["book"][key] = v
+        volume = quote.get("volume_observation") or {}
+        start, end = price(volume.get("source")), price(volume.get("received"))
+        v = volume.get("volume")
+        if start and end and at-3 <= start <= end <= at and price(v):
+            model["book"].update(volume=v, volume_time=int(start*1000))
+
+
 class SnapshotStore:
     def __init__(self, now=time.time):
         self.now, self.lock, self.rows = now, Lock(), {}
@@ -143,7 +171,9 @@ def make_handler(store, token):
 
 def sampler(stream, store, stop, rest=None):
     from oracle_contract_data import official_terms
-    from oracle_quant_adapter import live_forecast
+    from oracle_quant_adapter import live_forecast, settlement_call
+    from oracle_reversal import Radar
+    radars = {asset: Radar() for asset in ASSETS}
 
     while not stop.is_set():
         for asset in ASSETS:
@@ -152,6 +182,7 @@ def sampler(stream, store, stop, rest=None):
                 now = datetime.now(timezone.utc)
                 terms = official_terms(asset, quote.get("contract"))
                 if terms is None or not terms.opened <= now < terms.closes:
+                    radars[asset] = Radar()
                     store.put(asset, None)
                     if asset == "BTC":
                         error = quote.get("error")
@@ -164,6 +195,7 @@ def sampler(stream, store, stop, rest=None):
                     continue
                 ticks = stream.reference_chart_ticks(terms.index, now)
                 research = live_forecast(terms, ticks, now, simulate=False)
+                reversal = radars[asset].update(terms.ticker, research, now.timestamp())
                 transport = "websocket"
                 rest_status = None
                 if asset == "BTC" and rest and (not ticks or (research.get("warmup_ticks") is not None
@@ -178,6 +210,7 @@ def sampler(stream, store, stop, rest=None):
                         research = (live_forecast(terms, ticks, now, simulate=False)
                                     if (terms.closes - now).total_seconds() > 60 else {})
                 model = wire_snapshot(asset, terms, ticks, research, now, transport)
+                enrich(model, terms, research, quote, reversal, now, settlement_call)
                 store.put(asset, model)
                 if asset == "BTC":
                     if model["index"]["status"] == "fresh":
