@@ -10,6 +10,7 @@ import streamlit as st
 from atlas_wing_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
 from oracle_hosted_recovery import refresh_contract_ui
+from oracle_feed_live_upgrade import enable_ordered_reference_recovery
 from oracle_ui import oracle_panel
 from market_dashboard import setting
 from oracle_storage import temporary_file_mode
@@ -41,6 +42,7 @@ if temporary_file_mode(setting):
     st.warning("SQL-free test mode. New Oracle records are temporary and may disappear on restart. "
                "Existing Prisma history is separate and untouched.")
 refresh_contract_ui()
+enable_ordered_reference_recovery()
 oracle_panel(production=True)
 
 

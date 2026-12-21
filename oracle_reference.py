@@ -4,6 +4,7 @@ from collections import defaultdict, deque
 import json
 from threading import RLock
 
+ORDERED_REFERENCE_RECOVERY = 1
 CHANNEL = "cfbenchmarks_value"
 FAST = "cfbenchmarks_value_5hz"
 
@@ -19,6 +20,7 @@ class ReferenceSubscriptions:
         with self.lock:
             self.pending, self.sids, self.seq, self.available, self.errors = {}, {}, {}, {}, {}
             self.requested = {}
+            self.retiring = {}
             self.sequence_recoveries = defaultdict(int)
             self.superseded = deque(maxlen=64)
             self.ticks = defaultdict(lambda: deque(maxlen=960))
@@ -45,6 +47,7 @@ class ReferenceSubscriptions:
         if not isinstance(sid, int):
             sid = None
         with self.lock:
+            retiring = self.__dict__.setdefault("retiring", {})
             channel = self.sids.get(sid)
             command_id = message.get("id")
             pending = self.pending.get(command_id) if isinstance(command_id, int) else None
@@ -52,6 +55,10 @@ class ReferenceSubscriptions:
                 if kind == "subscribed" and sid is not None and sid not in self.sids:
                     send("unsubscribe", {"sids": [sid]})
                 return True
+            if kind == "error" and any(command_id == item[0] for item in retiring.values()):
+                from market_streams import RecoverStream
+
+                raise RecoverStream("Reference unsubscribe rejected")
             if kind == "error" and (pending or channel):
                 if pending:
                     channel, _ = self.pending.pop(command_id)
@@ -62,6 +69,15 @@ class ReferenceSubscriptions:
                                         "Index subscription missing" if code == 24 else "Subscription rejected",
                                         code if type(code) is int else None)
                 return True
+            if kind == "unsubscribed" and sid is not None:
+                for retiring_channel, (retire_command, remaining) in tuple(retiring.items()):
+                    if sid not in remaining or (command_id is not None and command_id != retire_command):
+                        continue
+                    remaining.remove(sid)
+                    if not remaining:
+                        retiring.pop(retiring_channel, None)
+                        self.subscribe(retiring_channel, send, now)
+                    return True
             if kind == "unsubscribed" and channel is None:
                 return False
             subscribed = payload.get("channel")
@@ -151,6 +167,8 @@ class ReferenceSubscriptions:
                     label = "Index not offered by channel"
                 elif channel in self.sids.values():
                     label = "Awaiting index list"
+                elif channel in getattr(self, "retiring", {}):
+                    label = "Awaiting unsubscribe acknowledgement"
                 elif channel in self.requested and now - self.requested[channel] >= 10:
                     label = "Subscription acknowledgement timed out"
                 else:
