@@ -15,6 +15,7 @@ from oracle_apex_ui import apex_panel
 from oracle_factor_ui import factor_panel
 from oracle_leviathan_ui import leviathan_panel
 from oracle_leviathan_overlay import update_markers
+from oracle_reference_continuity import reference_tail
 from oracle_prime import attach_prime
 from oracle_prime_ui import prime_panel
 from oracle_cortex_ui import cortex_panel
@@ -24,6 +25,7 @@ from oracle_quant_adapter import live_forecast, settlement_call
 from oracle_terminal import benchmark_chart, waiting_chart
 from oracle_terminal_expansion_ui import opening_card, terminal_flow_panel
 
+REFERENCE_CONTINUITY = 1
 STABLE_CHART_SLOT = "atlas_live_contract_chart"
 
 
@@ -97,8 +99,10 @@ def contract_panel(asset, kalshi_only=False):
     stream, reference_status = reference_connection_status()
     reference_error = None
     if terms and stream:
-        chart_ticks, reference_error = terminal_reference_ticks(stream, terms.index, utc_now(), chart=kalshi_only)
-        ticks = chart_ticks[-360:] if kalshi_only else chart_ticks
+        observed_at = utc_now()
+        chart_ticks, reference_error = terminal_reference_ticks(stream, terms.index, observed_at, chart=kalshi_only)
+        ticks = reference_tail(st.session_state.setdefault("atlas_official_reference_tail", {}),
+                               terms.index, chart_ticks, observed_at)
         if reference_error:
             reference_status = reference_error
             st.caption(reference_error)
