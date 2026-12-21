@@ -19,9 +19,11 @@ def finance_feed():
     return FinanceFeed()
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_resource(ttl=1800, show_spinner=False)
 def catalog():
-    return finance_feed().catalog()
+    # Share only immutable rows. A reloaded FinanceSeries class cannot be pickled reliably.
+    rows, error = finance_feed().catalog()
+    return tuple(rows), error
 
 
 @st.cache_data(ttl=15, show_spinner=False, max_entries=64)
@@ -71,9 +73,10 @@ def finance_panel():
             else:
                 st.caption("No verified results returned in this series snapshot.")
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@st.cache_resource(ttl=1800, show_spinner=False)
 def additional_catalog():
-    return finance_feed().catalog("Crypto")
+    rows, error = finance_feed().catalog("Crypto")
+    return tuple(rows), error
 
 
 def additional_crypto_panel():
