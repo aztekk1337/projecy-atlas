@@ -110,7 +110,7 @@ class SnapshotStore:
         return body
 
 
-def make_handler(store, token):
+def make_handler(store, token, finance=None, fomo=None):
     if not isinstance(token,str) or len(token)<32 or not token.isascii() or any(c.isspace() for c in token):
         raise ValueError("Provide a separate random HQ service token (32+ characters)")
     expected = token.encode("ascii")
@@ -150,6 +150,14 @@ def make_handler(store, token):
             url = urlsplit(self.path)
             if url.path == "/v1/status":
                 return self.reply(200,{"schema":1,"oracle_assets":list(ASSETS),"read_only":True})
+            if url.path == "/v1/fomo":
+                if fomo is None:
+                    return self.reply(503, {"error":"FOMO Radar unavailable"})
+                return self.reply(*fomo.route(url.query))
+            if url.path == "/v1/finance":
+                if finance is None:
+                    return self.reply(503, {"error": "Finance data is not configured."})
+                return self.reply(*finance.route(url.query))
             if url.path != "/v1/oracle":
                 return self.reply(404, {"error":"Not found"})
             q = parse_qs(url.query, max_num_fields=1) if url.query.count("&")==0 else {}
@@ -262,7 +270,10 @@ def main():
             raise SystemExit("This service requires existing authorized Kalshi and CF Benchmarks access.")
     token = os.environ.get("ATLAS_HQ_SERVICE_TOKEN")
     store, stop = SnapshotStore(), Event()
-    handler = make_handler(store,token)
+    from atlas_hq_finance import FinanceRoutes
+    from atlas_hq_fomo import FomoRoutes
+
+    handler = make_handler(store, token, FinanceRoutes(), FomoRoutes())
     key, pem = (os.environ.get(k) for k in ("ATLAS_KALSHI_KEY_ID","ATLAS_KALSHI_PRIVATE_KEY"))
     if not key or not pem:
         raise SystemExit("Configure the existing Kalshi credentials in the host secret manager.")

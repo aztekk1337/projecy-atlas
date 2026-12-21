@@ -1,7 +1,8 @@
 """Read-only Kalshi Financials catalog and selected 15-minute contract snapshots."""
 
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+import math
 from decimal import Decimal, InvalidOperation
 import json
 import re
@@ -13,11 +14,15 @@ from urllib.request import Request, urlopen
 
 from live_data import parse_series_markets, timestamp
 from market_streams import retry_after
-from oracle_jsonl import utc_now
+
 
 BASE = "https://external-api.kalshi.com/trade-api/v2/"
 SERIES_ID = re.compile(r"KX[A-Z0-9]+15M\Z")
 QUARTER = timedelta(minutes=15)
+
+
+def utc_now():
+    return datetime.now(timezone.utc)
 
 
 @dataclass(frozen=True)
@@ -113,8 +118,6 @@ class FinanceFeed:
     def orderbook(self, series, ticker):
         if not SERIES_ID.fullmatch(series.ticker) or not valid_contract_ticker(series, ticker):
             raise ValueError("Invalid finance market ticker")
-        from atlas_scheduled import parse_book
-
         raw, error = self.read(f"markets/{ticker}/orderbook", {"depth": 5}, 256_000)
         if error:
             return {}, error
@@ -185,3 +188,23 @@ def settlement_adapter(series, row):
         methodology = "Kalshi source-priority rules"
     return {"method": methodology, "reference": reference, "forecast": "Unavailable",
             "validation": "No independent evaluation for this settlement method"}
+
+
+def parse_book(payload):
+    raw = payload["orderbook_fp"]
+
+    def levels(side):
+        return sorted((float(price), float(size)) for price, size in raw[side + "_dollars"]
+                      if 0 < float(price) < 1 and 0 < float(size) < math.inf)
+
+    yes, no = levels("yes"), levels("no")
+    if not yes or not no:
+        return {}
+    yes_bid, yes_size = yes[-1]
+    no_bid, no_size = no[-1]
+    if yes_bid + no_bid > 1:
+        return {}
+    buy, sell = sum(size for _, size in yes[-5:]), sum(size for _, size in no[-5:])
+    return {"yes_bid": yes_bid, "yes_ask": 1 - no_bid, "no_bid": no_bid, "no_ask": 1 - yes_bid,
+            "yes_bid_size": yes_size, "yes_ask_size": no_size,
+            "snapshot_imbalance": (buy - sell) / (buy + sell)}
