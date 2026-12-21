@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: aztekk-atlas-hq-engine
+    runtime: python
+    plan: free
+    branch: migration/atlas-hq-backend
+    buildCommand: pip install -r requirements-hq.txt
+    startCommand: python -m atlas_hq_api
+    healthCheckPath: /healthz
+    autoDeployTrigger: "off"
+    envVars:
+      - key: ATLAS_KALSHI_AUTHORIZED
+        value: "true"
+      - key: ATLAS_CFBENCHMARKS_AUTHORIZED
+        value: "true"
+      - key: ATLAS_KALSHI_KEY_ID
+        sync: false
+      - key: ATLAS_KALSHI_PRIVATE_KEY
+        sync: false
+      - key: ATLAS_HQ_SERVICE_TOKEN
+        sync: false
