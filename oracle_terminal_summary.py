@@ -52,3 +52,31 @@ def terminal_summary(asset, terms, market, research, quote, reversal, now, confi
             "contract_open": terms.opened.isoformat() if terms else None, **prices,
             "reversal": reversal.get("state", "Waiting"), "volume": vol,
             "confirmed": confirmed if confirmed is not None else {"label": "NOT AVAILABLE", "detail": "Confirmed-call research is BTC only."}}
+
+
+def terminal_overlays(terms, research, summary, now, quote):
+    """Only attach current contract observations and existing indicator outputs."""
+    import streamlit as st
+
+    from oracle_jsonl import utc
+
+    out = {"structure": (research.get("prime") or {}).get("structure", {}).get("5"),
+           "ema": (research.get("factors") or {}).get("visual")}
+    flow = quote.get("leviathan") or {}
+    source, receipt = number(flow.get("source")), number(flow.get("received"))
+    if source is not None and receipt is not None and now.timestamp() - 3 <= source <= receipt <= now.timestamp():
+        pressure = number((flow.get("windows") or {}).get("5", {}).get("imbalance"))
+        if pressure is not None and -1 <= pressure <= 1:
+            out["pressure"] = pressure
+    timeline = st.session_state.get("oracle_reversal_timeline", {})
+    if timeline.get("ticker") == terms.ticker:
+        out["reversals"] = [{"time": int(event["stamp"]), "text": event["state"]}
+                            for event in timeline.get("events", [])]
+    call = summary.get("confirmed") or {}
+    if call.get("ticker") == terms.ticker and call.get("recorded_at") and call.get("side"):
+        out["confirmed"] = {"time": int(utc(call["recorded_at"]).timestamp()), "side": call["side"]}
+    aegis = research.get("aegis") or {}
+    adjusted, raw = aegis.get("adjusted"), aegis.get("raw")
+    if adjusted is not None and raw is not None and (adjusted >= .5) != (raw >= .5):
+        out["aegis"] = {"time": int(now.timestamp()), "text": "Aegis and Gaussian disagree"}
+    return out

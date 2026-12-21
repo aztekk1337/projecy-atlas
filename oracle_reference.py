@@ -21,7 +21,7 @@ class ReferenceSubscriptions:
             self.requested = {}
             self.sequence_recoveries = defaultdict(int)
             self.superseded = deque(maxlen=64)
-            self.ticks = defaultdict(lambda: deque(maxlen=360))
+            self.ticks = defaultdict(lambda: deque(maxlen=960))
 
     def start(self, send, now):
         self.reset()
@@ -119,12 +119,12 @@ class ReferenceSubscriptions:
                                 "window": payload.get("last_60s_windowed_average_15min") if kind == CHANNEL else None})
             return True
 
-    def view(self, index, now):
+    def view(self, index, now, limit=360):
         with self.lock:
             values = self.ticks.get((CHANNEL, index))
             from atlas_feed_watchdog import ReferenceWatchdog
             if values and ReferenceWatchdog.fresh(values[-1], now.timestamp()):
-                return list(values)
+                return list(values)[-limit:]
             return []
 
     def diagnostics(self, index, now, connected, socket_error):

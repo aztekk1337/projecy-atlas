@@ -1,5 +1,8 @@
 /* Persist TradingView's chart and viewport across Streamlit fragment updates. */
 const states = new WeakMap();
+const priceFormatters = new Map();
+const historyKey = Symbol.for("atlas.terminal.history.v1");
+const chartHistory = window[historyKey] ||= new Map();
 let library;
 
 function loadLibrary() {
@@ -22,7 +25,7 @@ function loadLibrary() {
 }
 
 // The official index contains observations, not traded OHLC candles.
-function indexBars(bars, mode) {
+function indexBars(bars, mode, aggregate = 10) {
     if (mode === "area") {
         const points = [];
         for (const bar of bars) {
@@ -34,7 +37,7 @@ function indexBars(bars, mode) {
     }
     const buckets = new Map();
     for (const bar of bars) {
-        const time = Math.floor(bar.time / 10) * 10;
+        const time = Math.floor(bar.time / aggregate) * aggregate;
         const price = bar.close;
         const old = buckets.get(time);
         if (old) {
@@ -53,27 +56,122 @@ function initialize(shell, host, latency, api) {
         grid: { vertLines: {color: "#241b27"}, horzLines: {color: "#2b202c"} },
         rightPriceScale: { borderColor: "#3c2b3b", minimumWidth: 66, scaleMargins: {top: .16, bottom: .14} },
         timeScale: { timeVisible: true, secondsVisible: false, borderColor: "#3c2b3b", rightOffset: 3,
-            minBarSpacing: .7, fixLeftEdge: false },
+            minBarSpacing: .7, fixLeftEdge: false, shiftVisibleRangeOnNewBar: true },
         crosshair: { mode: api.CrosshairMode.Normal, vertLine: {color: "#b89baa", labelBackgroundColor: "#633044"},
             horzLine: {color: "#b89baa", labelBackgroundColor: "#633044"} },
         handleScale: { pinch: true, axisPressedMouseMove: true, mouseWheel: true },
-        handleScroll: { vertTouchDrag: false, horzTouchDrag: true, pressedMouseMove: true, mouseWheel: true },
+        handleScroll: { vertTouchDrag: true, horzTouchDrag: true, pressedMouseMove: true, mouseWheel: true },
     });
-    const state = {chart, shell, host, api, latency, bars: new Map(), window: "all", mode: null, choice: "area"};
+    const saved = readChartPreferences();
+    const state = {chart, shell, host, api, latency, bars: new Map(), window: saved.window || "all",
+        mode: null, choice: saved.choice || "area", source: saved.source || "index",
+        aggregate: saved.aggregate || 10, auto: saved.auto !== false, following: true,
+        streams: new Map(), guides: new Map(), overlays: saved.overlays || {}, events: new AbortController()};
+    const listen = (element, name, fn, options = {}) =>
+        element.addEventListener(name, fn, {...options, signal: state.events.signal});
+    const scale = chart.timeScale();
+    const live = shell.querySelector(".oracle-terminal-live");
+    const auto = shell.querySelector(".oracle-terminal-auto");
+    const source = shell.querySelector(".oracle-terminal-source");
+    const aggregate = shell.querySelector(".oracle-terminal-aggregate");
+    source.value = state.source;
+    aggregate.value = String(state.aggregate);
+    auto.setAttribute("aria-pressed", String(state.auto));
+    chart.priceScale?.("right").applyOptions({autoScale: state.auto});
+    listen(live, "click", () => {
+        setFollowing(state, true);
+        if (state.last !== undefined) scale.scrollToRealTime?.();
+        saveViewport(state);
+    });
+    listen(auto, "click", () => {
+        state.auto = !state.auto;
+        auto.setAttribute("aria-pressed", String(state.auto));
+        chart.priceScale?.("right").applyOptions({autoScale: state.auto});
+        saveChartPreferences(state);
+    });
+    listen(shell.querySelector(".oracle-terminal-reset"), "click", () => {
+        state.auto = true;
+        auto.setAttribute("aria-pressed", "true");
+        chart.priceScale?.("right").applyOptions({autoScale: true});
+        setFollowing(state, true);
+        fitWindow(state);
+        saveChartPreferences(state);
+        saveViewport(state);
+    });
+    listen(source, "change", () => {
+        saveViewport(state);
+        state.source = source.value;
+        saveChartPreferences(state);
+        if (state.data) draw(state, state.data);
+    });
+    listen(aggregate, "change", () => {
+        saveViewport(state);
+        state.aggregate = Number(aggregate.value);
+        saveChartPreferences(state);
+        if (state.data) draw(state, state.data);
+    });
+    for (const toggle of shell.querySelectorAll("[data-overlay]")) {
+        if (toggle.dataset.overlay in state.overlays) toggle.checked = state.overlays[toggle.dataset.overlay];
+        listen(toggle, "change", () => {
+            state.overlays[toggle.dataset.overlay] = toggle.checked;
+            saveChartPreferences(state);
+            if (state.data) draw(state, state.data);
+        });
+    }
+    const pointers = new Map();
+    const beginGesture = () => {
+        state.gestureUntil = Date.now() + 350;
+        setFollowing(state, false);
+    };
+    listen(host, "wheel", beginGesture, {passive: true});
+    listen(host, "pointerdown", event => {
+        pointers.set(event.pointerId, [event.clientX, event.clientY]);
+        if (pointers.size > 1) beginGesture();
+    }, {passive: true});
+    listen(host, "pointermove", event => {
+        const origin = pointers.get(event.pointerId);
+        if (origin && (pointers.size > 1 || Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) > 4))
+            beginGesture();
+    }, {passive: true});
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture", "pointerleave"])
+        listen(host, event, e => pointers.delete(e.pointerId), {passive: true});
+    state.rangeChanged = logical => {
+        if (!logical || state.drawing || state.last === undefined) return;
+        // Only horizontal gestures that actually reach the right edge resume following.
+        if (Date.now() <= (state.gestureUntil || 0)
+            && logical.to >= state.bars.size - 1
+            && (state.priorRight ?? logical.to) < state.bars.size - 1) setFollowing(state, true);
+        state.priorRight = logical.to;
+        saveViewport(state);
+    };
+    scale.subscribeVisibleLogicalRangeChange?.(state.rangeChanged);
+    state.crosshair = event => {
+        const bar = event.seriesData?.get(state.series);
+        const values = bar && ["open", "high", "low", "close"].map(key => bar[key]);
+        const time = Number.isFinite(event.time) ? new Date(event.time * 1000).toISOString().slice(11, 19) + " UTC" : "";
+        shell.querySelector(".oracle-terminal-tooltip").textContent = values?.every(Number.isFinite)
+            ? time + "  " + values.map((n, i) => ["O", "H", "L", "C"][i] + " " + formatValue(n, state.precision, state.unit)).join("  ")
+            : Number.isFinite(bar?.value) ? time + "  " + formatValue(bar.value, state.precision, state.unit) : "";
+    };
+    chart.subscribeCrosshairMove?.(state.crosshair);
     const ranges = shell.querySelector(".oracle-terminal-ranges");
     const modes = shell.querySelector(".oracle-terminal-modes");
-    ranges.addEventListener("click", event => {
+    listen(ranges, "click", event => {
         const button = event.target.closest("button[data-range]");
         if (!button || !state.data) return;
         state.window = button.dataset.range;
         for (const item of ranges.querySelectorAll("button"))
             item.setAttribute("aria-pressed", String(item === button));
         fitWindow(state);
+        saveChartPreferences(state);
+        saveViewport(state);
     });
-    modes.addEventListener("click", event => {
+    listen(modes, "click", event => {
         const button = event.target.closest("button[data-mode]");
         if (!button || !state.data || state.data.chart_type !== "index") return;
+        saveViewport(state);
         state.choice = button.dataset.mode;
+        saveChartPreferences(state);
         for (const item of modes.querySelectorAll("button"))
             item.setAttribute("aria-pressed", String(item === button));
         draw(state, state.data);
@@ -93,22 +191,24 @@ function initialize(shell, host, latency, api) {
         state.wrapper.style.position = "relative";
         state.wrapper.style.zIndex = "41";
     }
-    expand.addEventListener("click", () => setExpanded(!shell.classList.contains("is-expanded")));
+    listen(expand, "click", () => setExpanded(!shell.classList.contains("is-expanded")));
     state.keyListener = event => { if (event.key === "Escape") setExpanded(false); };
-    document.addEventListener("keydown", state.keyListener);
+    listen(document, "keydown", state.keyListener);
     return state;
 }
 
 function makeSeries(state, mode, precision) {
+    state.guides.clear();
     if (state.series) {
         state.markerLayer?.detach?.();
         state.chart.removeSeries(state.series);
     }
     const common = { lastValueVisible: false, priceLineVisible: false,
-        priceFormat: {type: "price", precision, minMove: 10 ** -precision},
+        priceFormat: state.unit === "usd" ? {type: "price", precision, minMove: 10 ** -precision}
+            : {type: "custom", minMove: 10 ** -precision, formatter: value => formatValue(value, precision, state.unit)},
         autoscaleInfoProvider: original => {
             const info = original();
-            const target = state.data?.target?.price;
+            const target = state.source === "index" ? state.data?.target?.price : undefined;
             if (!info?.priceRange || !Number.isFinite(target)) return info;
             return {...info, priceRange: {
                 minValue: Math.min(info.priceRange.minValue, target),
@@ -140,10 +240,54 @@ function fitWindow(state) {
     else state.chart.timeScale().fitContent();
 }
 
+function formatValue(value, precision, unit) {
+    if (unit === "cents") return (100 * value).toFixed(1) + "¢";
+    if (unit === "percent") return (100 * value).toFixed(1) + "%";
+    return displayPrice(value, precision);
+}
+
+function readChartPreferences(key = "atlas.chart.preferences.v1") {
+    try { return JSON.parse(sessionStorage.getItem(key)) || {}; } catch { return {}; }
+}
+
+function writeChartPreferences(key, value) {
+    try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* optional session storage */ }
+}
+
+function saveChartPreferences(state) {
+    const {choice, window, source, aggregate, auto, overlays} = state;
+    writeChartPreferences("atlas.chart.preferences.v1", {choice, window, source, aggregate, auto, overlays});
+}
+
+function saveViewport(state) {
+    if (!state.viewKey || !state.bars.size || state.drawing) return;
+    if (state.following && state.savedFollowingKey === state.viewKey) return;
+    state.savedFollowingKey = state.following ? state.viewKey : null;
+    const scale = state.chart.timeScale();
+    const viewports = readChartPreferences("atlas.chart.viewports.v1");
+    delete viewports[state.viewKey];
+    viewports[state.viewKey] = {time: scale.getVisibleRange(), logical: scale.getVisibleLogicalRange?.(),
+        first: state.bars.keys().next().value, following: state.following};
+    writeChartPreferences("atlas.chart.viewports.v1", Object.fromEntries(Object.entries(viewports).slice(-12)));
+}
+
+function setFollowing(state, following) {
+    if (state.following === following && state.followingApplied) return;
+    state.following = following;
+    state.followingApplied = true;
+    state.chart.timeScale().applyOptions({shiftVisibleRangeOnNewBar: following});
+    const button = state.shell.querySelector(".oracle-terminal-live");
+    button.setAttribute("aria-pressed", String(following));
+    button.textContent = following ? "Live" : "Return to live";
+}
+
 function displayPrice(value, precision) {
-    return new Intl.NumberFormat("en-US", {
-        style: "currency", currency: "USD", minimumFractionDigits: precision, maximumFractionDigits: precision,
-    }).format(value);
+    if (!priceFormatters.has(precision)) {
+        priceFormatters.set(precision, new Intl.NumberFormat("en-US", {
+            style: "currency", currency: "USD", minimumFractionDigits: precision, maximumFractionDigits: precision,
+        }));
+    }
+    return priceFormatters.get(precision).format(value);
 }
 
 function renderSummary(shell, data) {
@@ -184,55 +328,250 @@ function renderSummary(shell, data) {
     put("recent", recent.map(win => win ? "✓" : "✗").join(" "));
 }
 
+function sameBar(a, b) {
+    return a && a.open === b.open && a.high === b.high && a.low === b.low
+        && a.close === b.close && a.value === b.value;
+}
+
+function marketPoint(data, source) {
+    const info = data.summary;
+    if (!info) return null;
+    const research = source === "probability";
+    const at = research ? info.forecast_time : info.quote_time;
+    const received = research ? info.forecast_received : info.quote_received;
+    if (![at, received, info.server_time].every(Number.isFinite)
+        || at > received || received > info.server_time || info.server_time - at > 3) return null;
+    let price = info.probability_yes;
+    if (!research) {
+        const bid = info[source + "_bid"], ask = info[source + "_ask"];
+        if (info.quote_status !== "Live" || !Number.isFinite(bid) || !Number.isFinite(ask) || bid > ask) return null;
+        price = (bid + ask) / 2;
+    }
+    return Number.isFinite(price) && price >= 0 && price <= 1 ? {price, received, at, status: "Live"} : null;
+}
+
+function ingestStreams(state, data) {
+    const changes = new Map();
+    function merge(source, samples) {
+        if (!samples.length) return;
+        let points = state.streams.get(source);
+        if (!points) state.streams.set(source, points = new Map());
+        let backfill = false, firstChanged = Infinity, dropped = false;
+        let latest = state.streamEnds?.get(source);
+        if (!points.size) latest = undefined;
+        for (const sample of samples) {
+            if (!Number.isFinite(sample.time) || !Number.isFinite(sample.close)
+                || (Number.isFinite(data.contract_open_epoch) && sample.time < data.contract_open_epoch)) continue;
+            if (points.get(sample.time)?.close !== sample.close) {
+                firstChanged = Math.min(firstChanged, sample.time);
+                if (!points.has(sample.time) && latest !== undefined && sample.time < latest) backfill = true;
+            }
+            points.set(sample.time, sample);
+            latest = Math.max(latest ?? sample.time, sample.time);
+        }
+        if (backfill) state.streams.set(source, points = new Map([...points].sort(([a], [b]) => a - b)));
+        while (points.size > 960) {
+            dropped = true;
+            points.delete(points.keys().next().value);
+        }
+        if (Number.isFinite(firstChanged) || dropped) changes.set(source, {firstChanged, latest, dropped});
+        (state.streamEnds ||= new Map()).set(source, latest);
+    }
+    merge("index", data.bars);
+    for (const source of ["yes", "no", "probability"]) {
+        const sample = marketPoint(data, source);
+        if (sample) merge(source, [{time: Math.floor(sample.at), close: sample.price}]);
+    }
+    return changes;
+}
+
+function indexFrame(state, source, mode, reset, change) {
+    const points = state.streams.get(source) || new Map();
+    const earliest = mode === "candles" && change
+        ? Math.floor(change.firstChanged / state.aggregate) * state.aggregate : change?.firstChanged;
+    if (reset || change?.dropped || earliest < state.last)
+        return {bars: indexBars([...points.values()], mode, state.aggregate), delta: false};
+    if (!change) return {bars: [], delta: true};
+    const tail = [];
+    if (mode === "area" && state.last < earliest) tail.push(points.get(state.last));
+    if (change.latest - earliest <= 960) {
+        for (let time = earliest; time <= change.latest; time++) if (points.has(time)) tail.push(points.get(time));
+    } else {
+        for (const point of points.values()) if (point.time >= earliest) tail.push(point);
+    }
+    return {bars: indexBars(tail.filter(Boolean), mode, state.aggregate).filter(bar => bar.time >= earliest
+        || (mode === "area" && bar.time > state.last)), delta: true};
+}
+
+function marker(time, category, text, above = true) {
+    return {time, category, position: above ? "aboveBar" : "belowBar", shape: above ? "arrowDown" : "arrowUp",
+        text, color: above ? "#f788a3" : "#80e0bc"};
+}
+
+function chartMarkers(state, data, source, mode) {
+    if (source === "trades") return (data.markers || []).filter(item => state.bars.has(item.time));
+    let events = source === "index" && state.overlays.leviathan !== false
+        ? (data.markers || []).slice() : [];
+    const overlays = data.overlays || {};
+    if (state.overlays.reversal !== false)
+        events.push(...(overlays.reversals || []).map(row => marker(row.time, "reversal", row.text)));
+    if (state.overlays.confirmed !== false && overlays.confirmed)
+        events.push(marker(overlays.confirmed.time, "confirmed", "Oracle " + overlays.confirmed.side,
+            overlays.confirmed.side === "NO"));
+    if (state.overlays.aegis && overlays.aegis)
+        events.push(marker(overlays.aegis.time, "aegis", overlays.aegis.text));
+    if (state.overlays.viper !== false)
+        events.push(...(overlays.viper || []).map(row => marker(row.time, "viper", row.text, row.exit)));
+    if (state.overlays.paper !== false && typeof paperStates !== "undefined") {
+        const root = state.shell.querySelector(".atlas-paper");
+        const rows = paperStates.get(root)?.account?.trades || [];
+        for (const row of rows.filter(row => row.ticker === data.target?.id).slice(-30)) {
+            if (source === "yes" && row.side !== "YES" || source === "no" && row.side !== "NO") continue;
+            events.push(marker(Math.floor(Date.parse(row.at) / 1000), "paper", "Paper " + row.side + " entry", false));
+            if (row.status === "sold")
+                events.push(marker(Math.floor(Date.parse(row.exit_at) / 1000), "paper", "Paper exit"));
+        }
+    }
+    return events.map(item => {
+        if (!item.category && mode === "candles")
+            return {...item, time: Math.floor(item.time / state.aggregate) * state.aggregate};
+        if (!item.category) return item;
+        const eventTime = mode === "candles" ? Math.floor(item.time / state.aggregate) * state.aggregate : item.time;
+        // Place annotations on real samples near the event, never on gap placeholders.
+        const existing = [eventTime, eventTime - 1, eventTime - 2, eventTime - 3]
+            .find(time => Number.isFinite(state.bars.get(time)?.value ?? state.bars.get(time)?.close));
+        return {...item, time: existing};
+    }).filter(item => state.bars.has(item.time)).sort((a, b) => a.time - b.time).slice(-100);
+}
+
+function updateGuides(state, source) {
+    const overlays = state.data.overlays || {};
+    const structure = source === "index" && state.overlays.structure ? overlays.structure : null;
+    const ema = source === "index" && state.overlays.ema ? overlays.ema : null;
+    for (const [title, price] of [["Support", structure?.support], ["Resistance", structure?.resistance],
+                                  ["EMA 12", ema?.ema12], ["EMA 26", ema?.ema26]]) {
+        const current = state.guides.get(title);
+        if (!Number.isFinite(price) && current) {
+            state.series.removePriceLine(current.line);
+            state.guides.delete(title);
+        } else if (Number.isFinite(price) && current && current.price !== price) {
+            current.line.applyOptions({price});
+            current.price = price;
+        } else if (Number.isFinite(price) && !current) {
+            state.guides.set(title, {price, line: state.series.createPriceLine({title, price,
+                color: "#b4a1cb", lineWidth: 1, lineStyle: state.api.LineStyle.Dotted, axisLabelVisible: true})});
+        }
+    }
+}
+
+function disposeChart(state) {
+    state.events.abort();
+    if (typeof paperStates !== "undefined") {
+        const root = state.shell.querySelector(".atlas-paper");
+        const paper = paperStates.get(root);
+        if (paper?.visibilityListener) document.removeEventListener("visibilitychange", paper.visibilityListener);
+        if (root) paperStates.delete(root);
+    }
+    state.chart.timeScale().unsubscribeVisibleLogicalRangeChange?.(state.rangeChanged);
+    state.chart.unsubscribeCrosshairMove?.(state.crosshair);
+    state.markerLayer?.detach?.();
+    state.chart.remove();
+}
+
 function draw(state, data) {
+    state.drawing = true;
     state.data = data;
     const index = data.chart_type === "index";
+    const source = index ? state.source : "trades";
+    state.unit = source === "yes" || source === "no" ? "cents" : source === "probability" ? "percent" : "usd";
     const mode = index ? state.choice : "candles";
-    const precision = Math.max(0, Math.min(8, Number.isInteger(data.precision) ? data.precision : 2));
-    state.shell.querySelector(".oracle-terminal-ranges").hidden = !index;
-    state.shell.querySelector(".oracle-terminal-modes").hidden = !index;
-    const changedMode = state.mode !== mode || state.precision !== precision;
-    if (changedMode) makeSeries(state, mode, precision);
-    const bars = index ? indexBars(data.bars, mode) : data.bars;
+    const precision = index && source !== "index" ? 3 :
+        Math.max(0, Math.min(8, Number.isInteger(data.precision) ? data.precision : 2));
+    for (const selector of [".oracle-terminal-ranges", ".oracle-terminal-modes", ".oracle-terminal-source",
+                            ".oracle-terminal-aggregate", ".oracle-terminal-overlays"])
+        state.shell.querySelector(selector).hidden = !index;
+    for (const button of state.shell.querySelectorAll("[data-range]"))
+        button.setAttribute("aria-pressed", String(button.dataset.range === state.window));
+    for (const button of state.shell.querySelectorAll("[data-mode]"))
+        button.setAttribute("aria-pressed", String(button.dataset.mode === state.choice));
+    const instrument = JSON.stringify([data.asset, data.target?.id ?? null, index]);
+    const changedAsset = state.instrument !== instrument;
+    if (changedAsset) {
+        state.instrument = instrument;
+        const previous = index ? chartHistory.get(instrument) : null;
+        state.streams = previous?.streams || new Map();
+        state.streamEnds = previous?.ends || new Map();
+    }
+    let changes;
+    if (index) {
+        changes = ingestStreams(state, data);
+        if (changedAsset) {
+            chartHistory.delete(instrument);
+            chartHistory.set(instrument, {streams: state.streams, ends: state.streamEnds});
+            while (chartHistory.size > 3) chartHistory.delete(chartHistory.keys().next().value);
+        }
+    }
     const seconds = Boolean(data.seconds_visible);
     if (state.secondsVisible !== seconds) {
         state.secondsVisible = seconds;
         state.chart.timeScale().applyOptions({secondsVisible: seconds});
     }
-    const changedAsset = state.asset !== data.asset || state.range !== data.range ||
-        state.contract !== data.target?.id;
-    if (changedMode || changedAsset) {
+    const viewKey = JSON.stringify([instrument, source, mode, mode === "candles" ? state.aggregate : null]);
+    const viewChanged = state.viewKey !== viewKey;
+    const changedMode = state.mode !== mode || state.precision !== precision || state.seriesSource !== source;
+    const oldBars = state.bars;
+    const scale = state.chart.timeScale();
+    const first = oldBars.keys().next().value;
+    const reset = changedMode || changedAsset || viewChanged || !oldBars.size;
+    const {bars, delta: appendOnly} = index ? indexFrame(state, source, mode, reset, changes.get(source))
+        : {bars: data.bars, delta: false};
+    const firstFill = !oldBars.size && bars.length > 0;
+    let replace = changedMode || changedAsset || viewChanged || firstFill;
+    if (!replace && !appendOnly && bars.length) {
+        // Find structural differences before issuing updates. A changed historical
+        // slot or a missing slot needs one reconciliation, not a partial update.
+        replace = oldBars.size > bars.length || bars.some(bar => bar.time < state.last &&
+            !sameBar(oldBars.get(bar.time), bar)) || bars[0].time !== first;
+    }
+    if (changedMode) makeSeries(state, mode, precision);
+    state.seriesSource = source;
+    if (replace) {
+        const before = {time: scale.getVisibleRange(), logical: scale.getVisibleLogicalRange?.(),
+            first, following: state.following};
         state.series.setData(bars);
         state.bars = new Map(bars.map(bar => [bar.time, bar]));
-        state.asset = data.asset;
-        state.range = data.range;
-        state.contract = data.target?.id;
         state.last = bars.at(-1)?.time;
-        if (!index && bars.length > 180) {
-            state.chart.timeScale().setVisibleLogicalRange({from: bars.length - 180, to: bars.length + 3});
-        } else fitWindow(state);
-    } else {
-        // Backfill and rolling eviction replace data only when necessary; preserve viewport.
-        let replace = false;
-        for (const bar of bars) {
-            const previous = state.bars.get(bar.time);
-            if (previous && previous.open === bar.open && previous.high === bar.high
-                && previous.low === bar.low && previous.close === bar.close && previous.value === bar.value) continue;
-            if (!previous && state.last !== undefined && bar.time < state.last) { replace = true; break; }
-            state.series.update(bar, state.last !== undefined && bar.time < state.last);
-            state.bars.set(bar.time, bar);
-            state.last = Math.max(state.last ?? bar.time, bar.time);
+        state.viewKey = viewKey;
+        if (bars.length) {
+            const priorView = viewChanged || firstFill ? readChartPreferences("atlas.chart.viewports.v1")[viewKey] : before;
+            const saved = priorView || (!changedAsset && !before.following ? {time: before.time, following: false} : null);
+            if (saved && !saved.following && (saved.time || saved.logical)) {
+                setFollowing(state, false);
+                const oldStart = bars.findIndex(bar => bar.time === saved.first);
+                if (oldStart >= 0 && saved.logical && scale.getVisibleLogicalRange && !changedMode)
+                    scale.setVisibleLogicalRange({from: saved.logical.from + oldStart, to: saved.logical.to + oldStart});
+                else if (saved.time && saved.time.to >= bars[0].time && saved.time.from <= state.last)
+                    scale.setVisibleRange(saved.time);
+                else fitWindow(state);
+            } else if (viewChanged || firstFill) {
+                setFollowing(state, true);
+                if (!index && bars.length > 180)
+                    scale.setVisibleLogicalRange({from: bars.length - 180, to: bars.length + 3});
+                else fitWindow(state);
+            } else if (before.logical && before.first === bars[0].time) {
+                const added = bars.length - oldBars.size;
+                scale.setVisibleLogicalRange({from: before.logical.from + added, to: before.logical.to + added});
+            }
         }
-        if (replace || state.bars.size > Math.max(data.range, bars.length) + 120 ||
-            (index && state.bars.size > bars.length + 12)) {
-            const visible = state.chart.timeScale().getVisibleRange();
-            state.series.setData(bars);
-            state.bars = new Map(bars.map(bar => [bar.time, bar]));
-            state.last = bars.at(-1)?.time;
-            if (visible) state.chart.timeScale().setVisibleRange(visible);
+    } else {
+        for (const bar of bars) {
+            if (sameBar(state.bars.get(bar.time), bar)) continue;
+            state.series.update(bar);
+            state.bars.set(bar.time, bar);
+            state.last = bar.time;
         }
     }
-    const target = data.target;
+    const target = source === "index" ? data.target : null;
     const targetKey = target ? target.id + ":" + target.price : null;
     if (targetKey !== state.targetKey) {
         if (state.targetLine) state.series.removePriceLine(state.targetLine);
@@ -243,9 +582,13 @@ function draw(state, data) {
         state.targetKey = targetKey;
     }
 
-    const markerData = (data.markers || []).map(marker => index && mode === "candles"
-        ? {...marker, time: Math.floor(marker.time / 10) * 10} : marker)
-        .filter(marker => state.bars.has(marker.time));
+    updateGuides(state, source);
+    const pressure = state.shell.querySelector(".oracle-terminal-pressure");
+    const flow = data.overlays?.pressure;
+    pressure.hidden = state.overlays.leviathan === false || !Number.isFinite(flow);
+    pressure.textContent = pressure.hidden ? "" : flow === 0 ? "Leviathan · Balanced Kalshi trade flow"
+        : `Leviathan · ${Math.abs(flow * 100).toFixed(0)}% ${flow > 0 ? "YES" : "NO"} trade imbalance · 5s`;
+    const markerData = chartMarkers(state, data, source, mode);
     const markers = JSON.stringify(markerData);
     if (markers !== state.markers) {
         state.markerLayer.setMarkers(markerData);
@@ -255,12 +598,17 @@ function draw(state, data) {
     const delta = state.shell.querySelector(".oracle-terminal-delta");
     const status = state.shell.querySelector(".oracle-terminal-status");
     const label = state.shell.querySelector(".oracle-terminal-label");
-    const live = Number.isFinite(data.price) && data.status === "Live";
-    const last = bars.at(-1);
-    const displayed = Number.isFinite(data.price) ? data.price : last?.value ?? last?.close;
-    label.textContent = index ? `${data.asset} / INDEX` : `${data.asset} / MARKET`;
-    price.textContent = Number.isFinite(displayed) ? displayPrice(displayed, precision) : "—";
-    status.textContent = live ? "● LIVE" : data.status || "Waiting";
+    const sampled = source === "index" || source === "trades";
+    const sample = sampled ? {price: data.price, status: data.status, received: data.received, at: data.trade_time}
+        : marketPoint(data, source);
+    const live = Number.isFinite(sample?.price) && sample.status === "Live";
+    const last = state.bars.get(state.last);
+    const displayed = Number.isFinite(sample?.price) ? sample.price : last?.value ?? last?.close;
+    const names = {index: "OFFICIAL INDEX", yes: "KALSHI YES MIDPOINT", no: "KALSHI NO MIDPOINT",
+        probability: "ORACLE YES PROBABILITY · RESEARCH", trades: "MARKET"};
+    label.textContent = `${data.asset} / ${names[source]}`;
+    price.textContent = Number.isFinite(displayed) ? formatValue(displayed, precision, state.unit) : "—";
+    status.textContent = live ? "● LIVE" : sample?.status || (last ? "Historical" : "Waiting");
     status.dataset.live = String(live);
     if (Number.isFinite(displayed) && target) {
         const d = displayed - target.price;
@@ -273,16 +621,16 @@ function draw(state, data) {
         state.showLast = showLast;
     }
     if (live) {
-        if (state.received !== data.received) {
-            state.received = data.received;
-            const elapsed = data.trade_time ? Date.now() - data.trade_time * 1000 : -1;
-            state.latency.dataset.received = String(data.received);
+        if (state.received !== sample.received) {
+            state.received = sample.received;
+            const elapsed = sample.at ? Date.now() - sample.at * 1000 : -1;
+            state.latency.dataset.received = String(sample.received);
             state.latency.dataset.elapsed = elapsed >= 0 && elapsed < 30000 ? String(elapsed) : "";
             state.latency.textContent = elapsed >= 0 && elapsed < 30000
                 ? `${data.source_label || "Trade"} to chart · ${Math.round(elapsed)} ms` : "";
         }
-        if (state.priceLine) state.priceLine.applyOptions({price: data.price});
-        else state.priceLine = state.series.createPriceLine({price: data.price, color: "#56d9b6",
+        if (state.priceLine) state.priceLine.applyOptions({price: sample.price});
+        else state.priceLine = state.series.createPriceLine({price: sample.price, color: "#56d9b6",
             title: "Live", lineWidth: 1, lineStyle: state.api.LineStyle.Dotted, axisLabelVisible: true});
     } else {
         state.latency.textContent = "";
@@ -291,6 +639,16 @@ function draw(state, data) {
         state.received = null;
         if (state.priceLine) state.series.removePriceLine(state.priceLine);
         state.priceLine = null;
+    }
+    state.drawing = false;
+    saveViewport(state);
+}
+
+function acknowledgeChart(pending, component) {
+    const ticker = pending.data.summary && pending.data.target?.id;
+    if (ticker && ticker !== pending.acknowledged && pending.chart.streams.get("index")?.size) {
+        pending.acknowledged = ticker;
+        component.setStateValue?.("chart_ready", ticker);
     }
 }
 
@@ -302,8 +660,14 @@ export async function renderTerminal(component) {
     const status = component.parentElement.querySelector(".oracle-terminal-error");
     let pending = states.get(host);
     if (pending) {
-        pending.data = component.data;
-        if (pending.chart) draw(pending.chart, pending.data);
+        if (!pending.chart && pending.data.target?.id === component.data.target?.id && component.data.chart_type === "index") {
+            const combined = new Map([...pending.data.bars, ...component.data.bars].map(row => [row.time, row]));
+            pending.data = {...component.data, bars: [...combined.values()].sort((a, b) => a.time - b.time).slice(-960)};
+        } else pending.data = component.data;
+        if (pending.chart) {
+            draw(pending.chart, pending.data);
+            acknowledgeChart(pending, component);
+        }
         return;
     }
     pending = {data: component.data};
@@ -313,19 +677,22 @@ export async function renderTerminal(component) {
         if (!host.isConnected) return;
         pending.chart = initialize(shell, host, component.parentElement.querySelector(".oracle-terminal-latency"), api);
         draw(pending.chart, pending.data);
+        acknowledgeChart(pending, component);
         status.textContent = "";
         const observer = new MutationObserver(() => {
             if (!host.isConnected) {
-                document.removeEventListener("keydown", pending.chart.keyListener);
-                pending.chart.chart.remove();
+                disposeChart(pending.chart);
+                states.delete(host);
                 observer.disconnect();
             }
         });
         observer.observe(document.body, {subtree: true, childList: true});
+        const componentRoot = host.getRootNode?.();
+        if (componentRoot && componentRoot !== document)
+            observer.observe(componentRoot, {subtree: true, childList: true});
     } catch (error) {
         if (pending.chart) {
-            document.removeEventListener("keydown", pending.chart.keyListener);
-            pending.chart.chart.remove();
+            disposeChart(pending.chart);
         }
         states.delete(host);
         status.textContent = "TradingView chart unavailable.";

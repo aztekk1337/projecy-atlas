@@ -21,7 +21,7 @@ from oracle_cortex_ui import cortex_panel
 from oracle_reversal_ui import reversal_panel, reversal_summary, update_reversal
 from oracle_factors import factor_snapshot
 from oracle_quant_adapter import live_forecast, settlement_call
-from oracle_terminal import benchmark_chart
+from oracle_terminal import benchmark_chart, waiting_chart
 from oracle_terminal_expansion_ui import opening_card, terminal_flow_panel
 
 
@@ -51,6 +51,7 @@ def contract_model(path, asset, _archive):
 
 @st.fragment(run_every="1s")
 def contract_panel(asset, kalshi_only=False):
+    chart_slot = st.empty() if kalshi_only else None
     now = utc_now()
     quote = contract_quote(asset)
     market = quote.get("contract")
@@ -66,12 +67,19 @@ def contract_panel(asset, kalshi_only=False):
         if quote.get("error"):
             st.caption(quote["error"])
         update_reversal(None, {}, now)
+        if chart_slot is not None:
+            with chart_slot.container():
+                waiting_chart(INDICES[asset])
         return
     terms = official_terms(asset, market)
-    ticks = []
+    ticks = chart_ticks = []
     stream, reference_status = reference_connection_status()
     if terms and stream:
-        ticks = stream.reference_ticks(terms.index, utc_now())
+        if kalshi_only:
+            chart_ticks = stream.reference_ticks(terms.index, utc_now(), limit=960)
+            ticks = chart_ticks[-360:]
+        else:
+            ticks = stream.reference_ticks(terms.index, utc_now())
     micro = None
     if terms and stream and server_opt_in("ATLAS_MICROFLOW_SHADOW"):
         try:
@@ -128,15 +136,20 @@ def contract_panel(asset, kalshi_only=False):
         current = update_markers(prior, quote.get("leviathan"), at)
         st.session_state[key] = {"ticker": terms.ticker, "state": current}
         if kalshi_only:
-            if st.session_state.get("oracle_show_volume_markers", False):
-                marker_state = current
+            marker_state = current
         elif st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers"):
             marker_state = current
     if kalshi_only:
         if terms:
-            benchmark_chart(terms, ticks, marker_state, summary=summary, now=forecast_at)
+            from oracle_terminal_summary import terminal_overlays
+
+            overlays = terminal_overlays(terms, research, summary, forecast_at, quote)
+            with chart_slot.container():
+                benchmark_chart(terms, chart_ticks, marker_state, summary=summary, now=forecast_at, overlays=overlays)
         else:
-            st.warning("Verified contract terms unavailable. No official chart or prediction can be shown.")
+            st.warning("Verified contract terms unavailable. Waiting for official chart data.")
+            with chart_slot.container():
+                waiting_chart(INDICES[asset])
     elif ticks:
         if marker_state is None:
             benchmark_chart(terms, ticks)
@@ -144,8 +157,6 @@ def contract_panel(asset, kalshi_only=False):
             benchmark_chart(terms, ticks, marker_state)
     elif terms and not kalshi_only:
         render_coinbase_experiment(asset, terms)
-    if kalshi_only and terms and server_opt_in("ATLAS_LEVIATHAN_SHADOW"):
-        st.checkbox("Show volume events on the reference chart", key="oracle_show_volume_markers")
     # Streamlit renders even collapsed expanders. Keep secondary charts opt-in
     # at the one-second cadence, regardless of the selected storage backend.
     if kalshi_only:

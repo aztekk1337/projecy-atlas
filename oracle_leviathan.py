@@ -112,6 +112,7 @@ class TradeTape:
         prior = prior_delta = 0.
         prices, prior_prices, profile_trades = [], [], []
         future_or_latest = None
+        latest_receipt = 0.
         for trade in self.rows:
             if not trade.source <= trade.receipt <= now:
                 continue
@@ -122,6 +123,7 @@ class TradeTape:
             elif age <= 10:
                 prior_prices.append((trade.source, display_price))
             future_or_latest = max(trade.source, future_or_latest or trade.source)
+            latest_receipt = max(latest_receipt, trade.receipt)
             volume = trade.quantity if self.exchange == "Kalshi" else trade.notional
             if 5 < age <= 10:
                 prior += volume
@@ -164,6 +166,7 @@ class TradeTape:
         exhaustion = exhaustion_warning(prior, prior_delta, earlier_change, recent_volume, pressure, change) if self.start <= now - 10 else None
         profile = volume_profile(profile_trades, self.exchange, prices[-1][1] if prices else None)
         return {"version": VERSION, "exchange": self.exchange, "source": future_or_latest,
+                "received": latest_receipt,
                 "unit": "contracts" if self.exchange == "Kalshi" else "USD notional",
                 "windows": windows, "relative_5s": relative, "absorption": absorption,
                 "acceleration_5s": (recent_volume-prior) / 5 if self.start <= now - 10 and recent_volume is not None else None,

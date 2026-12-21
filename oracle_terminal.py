@@ -42,20 +42,44 @@ chart_component = st.components.v2.component(
     <div class="oracle-terminal-quotes" hidden>
       <div><span>YES <small>bid / ask</small></span><strong data-summary="yes-quote">—</strong></div>
       <div><span>NO <small>bid / ask</small></span><strong data-summary="no-quote">—</strong></div>
-      <div><span>VOLUME</span><strong data-summary="volume">—</strong></div>
+      <div><span>CONTRACT VOLUME</span><strong data-summary="volume">—</strong></div>
     </div>
     <div class="oracle-terminal-controls">
       <div class="oracle-terminal-ranges" role="group" aria-label="Chart history">
+        <button type="button" data-range="30">30s</button>
         <button type="button" data-range="60">1m</button>
         <button type="button" data-range="180">3m</button>
-        <button type="button" data-range="all" aria-pressed="true">All</button>
+        <button type="button" data-range="300">5m</button>
+        <button type="button" data-range="all" aria-pressed="true">Contract</button>
       </div>
       <div class="oracle-terminal-modes" role="group" aria-label="Chart display">
         <button type="button" data-mode="area" aria-pressed="true">Line</button>
-        <button type="button" data-mode="candles">10s candles</button>
+        <button type="button" data-mode="candles">Candles</button>
       </div>
+      <select class="oracle-terminal-source" aria-label="Chart data">
+        <option value="index">Official index</option><option value="yes">Kalshi YES midpoint</option>
+        <option value="no">Kalshi NO midpoint</option><option value="probability">Oracle YES probability</option>
+      </select>
+      <select class="oracle-terminal-aggregate" aria-label="Candle interval">
+        <option value="5">5s</option><option value="10" selected>10s</option>
+        <option value="15">15s</option><option value="30">30s</option><option value="60">1m</option>
+      </select>
+      <button type="button" class="oracle-terminal-live" aria-pressed="true">Live</button>
+      <button type="button" class="oracle-terminal-reset">Reset view</button>
+      <button type="button" class="oracle-terminal-auto" aria-pressed="true">Auto scale</button>
       <button type="button" class="oracle-terminal-expand" aria-expanded="false" aria-label="Expand chart">⛶</button>
     </div>
+    <details class="oracle-terminal-overlays">
+      <summary>Chart overlays</summary>
+      <label><input type="checkbox" data-overlay="structure"> Support / resistance</label>
+      <label><input type="checkbox" data-overlay="ema"> Current EMA 12 / 26</label>
+      <label><input type="checkbox" data-overlay="leviathan" checked> Leviathan</label>
+      <label><input type="checkbox" data-overlay="reversal" checked> Reversals</label>
+      <label><input type="checkbox" data-overlay="confirmed" checked> Confirmed calls</label>
+      <label><input type="checkbox" data-overlay="paper" checked> Browser paper trades</label>
+    </details>
+    <div class="oracle-terminal-tooltip" aria-live="off"></div>
+    <div class="oracle-terminal-pressure" hidden></div>
     <div class="oracle-terminal-chart" aria-label="Oracle price chart"></div>
     <div class="oracle-terminal-error" role="status"></div>
     <div class="oracle-terminal-signal-strip" hidden>
@@ -79,13 +103,18 @@ chart_component = st.components.v2.component(
     .oracle-terminal-status { font-size: .65rem; color: #b9aeb9; background: #26202a; padding: 5px 7px; border-radius: 6px; white-space: nowrap; }
     .oracle-terminal-status[data-live="true"] { background: #16342c; color: #70e4ba; }
     .oracle-terminal-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-    .oracle-terminal-controls button { color: #cfc1ce; font: inherit; font-size: .73rem; background: #211923; border: 1px solid #3d2939; border-radius: 7px; min-height: 36px; padding: 6px 9px; cursor: pointer; }
+    .oracle-terminal-controls button, .oracle-terminal-controls select { color: #cfc1ce; font: inherit; font-size: .73rem; background: #211923; border: 1px solid #3d2939; border-radius: 7px; min-height: 36px; padding: 6px 9px; cursor: pointer; }
     .oracle-terminal-controls button[aria-pressed="true"] { background: #4d2030; border-color: #b54b66; color: #fff; }
     .oracle-terminal-controls button:focus-visible { outline: 2px solid #f29bb4; outline-offset: 2px; }
     .oracle-terminal-ranges, .oracle-terminal-modes { display: flex; gap: 4px; }
     .oracle-terminal-controls [hidden] { display: none !important; }
     .oracle-terminal-expand { margin-left: auto; }
     .oracle-terminal-chart { width: 100%; min-width: 0; height: clamp(250px, 42vh, 410px); }
+    .oracle-terminal-overlays, .oracle-terminal-tooltip, .oracle-terminal-pressure { color: #c9b5c2; font-size: .7rem; }
+    .oracle-terminal-overlays label { display: inline-flex; gap: 3px; margin: 4px 8px 0 0; }
+    .oracle-terminal-tooltip { min-height: 1em; font-variant-numeric: tabular-nums; }
+    .oracle-terminal-shell .atlas-paper { position: static; align-self: flex-end; }
+    .oracle-terminal-shell .paper-pop { position: absolute; bottom: 49px; right: 10px; }
     .oracle-terminal-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; font-size: .68rem; color: #a99aa7; }
     .oracle-terminal-footer a { color: #c6a8b9; }
     .oracle-terminal-error:empty { display: none; }
@@ -155,28 +184,58 @@ def live_chart(asset, candles, model, markers, limit, quote):
     chart_component(key="oracle_terminal_chart", data=data)
 
 
-def benchmark_chart(terms, ticks, marker_state=None, summary=None, now=None):
+def benchmark_chart(terms, ticks, marker_state=None, summary=None, now=None, overlays=None):
     # Preserve observed index values; the frontend renders them as a continuous area series
     # or aggregates observed ticks into explicitly labeled ten-second OHLC bars.
-    bars = {}
-    for tick in ticks:
-        when, price = tick["source_ms"] // 1000, tick["price"]
-        bars[when] = {"time": when, "open": price, "high": price, "low": price, "close": price}
+    opened = int(terms.opened.timestamp()) if hasattr(terms, "opened") else None
     last = ticks[-1] if ticks else None
     fresh = bool(last) and (now is None or now.timestamp() - 3 <= last["source_ms"] / 1000 <= last["received"] <= now.timestamp())
     from oracle_paper_settlement import CACHE
     state = st.session_state.get("oracle_kalshi_index_chart", {})
     pending = state.get("paper_pending", []) if hasattr(state, "get") else []
     results = CACHE.poll(pending) if summary is not None else {}
-    chart_component(key="oracle_kalshi_index_chart", on_paper_pending_change=lambda: None, data={
-        "asset": terms.index, "range": 180, "bars": sorted(bars.values(), key=lambda bar: bar["time"]),
+    samples = ticks
+    if summary is not None and now is not None:
+        # Periodic repair frames let new clients catch up. Ordinary frames
+        # serialize only the overlapping tail.
+        group = (terms.ticker, int(now.timestamp()) // 15)
+        acknowledged = state.get("chart_ready") if hasattr(state, "get") else None
+        if acknowledged == terms.ticker and st.session_state.get("oracle_chart_repair") == group:
+            samples = ticks[-4:]
+        elif ticks:
+            st.session_state["oracle_chart_repair"] = group
+    bars = {}
+    for tick in samples:
+        when, price = tick["source_ms"] // 1000, tick["price"]
+        if opened is None or when >= opened:
+            bars[when] = {"time": when, "open": price, "high": price, "low": price, "close": price}
+    ordered = sorted(bars.values(), key=lambda bar: bar["time"])
+    observed = {tick["source_ms"] // 1000 for tick in ticks} if marker_state else ()
+    target = {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker}
+    if summary is not None:
+        st.session_state["oracle_chart_instrument"] = (terms.index, terms.precision, opened, target)
+    chart_component(key="oracle_kalshi_index_chart", on_paper_pending_change=lambda: None,
+                    on_chart_ready_change=lambda: None, data={
+        "asset": terms.index, "range": 180, "bars": ordered, "contract_open_epoch": opened, "overlays": overlays or {},
         "chart_type": "index", "precision": terms.precision, "seconds_visible": True,
-        "markers": markers_for_bars(marker_state, bars) if marker_state else [],
+        "markers": markers_for_bars(marker_state, observed) if marker_state else [],
         "price": last["price"] if last else None, "status": "Live" if fresh else "Stale" if last else "Waiting",
         "received": last["received"] if last else None, "trade_time": last["source_ms"] / 1000 if last else None,
         "source_label": "Index", "summary": summary, "paper_results": results,
-        "target": {"price": float(terms.target), "title": "Kalshi target", "id": terms.ticker},
+        "target": target,
     })
+
+
+def waiting_chart(index):
+    previous = st.session_state.get("oracle_chart_instrument")
+    _, precision, opened, target = previous if previous and previous[0] == index else (index, 2, None, None)
+    chart_component(key="oracle_kalshi_index_chart", on_paper_pending_change=lambda: None,
+                    on_chart_ready_change=lambda: None, data={
+        "asset": index, "range": 180, "bars": [], "markers": [], "chart_type": "index",
+        "precision": precision, "seconds_visible": True, "contract_open_epoch": opened,
+        "target": target, "status": "Awaiting contract metadata",
+    })
+
 
 def micro_chart(asset, ticker, snapshot):
     # Trades contribute OHLC. Both empty and unverified seconds stay whitespace.
