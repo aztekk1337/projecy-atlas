@@ -13,6 +13,8 @@ from threading import Event, Lock, Thread
 import time
 from urllib.parse import parse_qs, urlsplit
 
+from atlas_hq_leviathan import age_leviathan, leviathan_shadow
+
 ASSETS = ("BTC", "ETH", "SOL", "XRP")
 
 
@@ -101,10 +103,13 @@ class SnapshotStore:
     def get(self, asset):
         with self.lock:
             body = self.rows.get(asset)
-        if body is None or not 0 <= self.now()*1000 - body["observed_at_ms"] <= 3500:
+        now_ms = self.now()*1000
+        if body is None or not 0 <= now_ms - body["observed_at_ms"] <= 3500:
             return None
+        if "leviathan" in body:
+            body = {**body, "leviathan": age_leviathan(body["leviathan"], now_ms)}
         source = body["index"]["source_ms"]
-        if source is None or not 0 <= self.now()*1000 - source <= 3000:
+        if source is None or not 0 <= now_ms - source <= 3000:
             return {**body, "index": {**body["index"], "status":"waiting", "value":None},
                     "experimental":{"yes":None,"status":"waiting"}}
         return body
@@ -177,7 +182,7 @@ def make_handler(store, token, finance=None, fomo=None):
     return Handler
 
 
-def sampler(stream, store, stop, rest=None):
+def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None):
     from oracle_contract_data import official_terms
     from oracle_quant_adapter import live_forecast, settlement_call
     from oracle_reversal import Radar
@@ -219,6 +224,12 @@ def sampler(stream, store, stop, rest=None):
                                     if (terms.closes - now).total_seconds() > 60 else {})
                 model = wire_snapshot(asset, terms, ticks, research, now, transport)
                 enrich(model, terms, research, quote, reversal, now, settlement_call)
+                if leviathan:
+                    try:
+                        model["leviathan"] = leviathan_shadow(asset, terms.ticker, quote, spot_streams or {}, now.timestamp())
+                    except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+                        # Shadow research must not suppress the official Oracle snapshot.
+                        pass
                 store.put(asset, model)
                 if asset == "BTC":
                     if model["index"]["status"] == "fresh":
@@ -278,25 +289,33 @@ def main():
     if not key or not pem:
         raise SystemExit("Configure the existing Kalshi credentials in the host secret manager.")
     pem = normalize_kalshi_pem(pem)
-    from market_streams import KalshiStream
+    from market_streams import CoinbaseStream, KalshiStream, KrakenTradeStream
 
     # Managed Render ingress terminates HTTPS and forwards to PORT. All data
     # paths still require the separate service token. Local runs stay loopback-only.
     managed = os.environ.get("RENDER") == "true"
     bind = ("0.0.0.0", int(os.environ["PORT"])) if managed else ("127.0.0.1",int(os.environ.get("ATLAS_HQ_PORT","8711")))
     with ThreadingHTTPServer(bind,handler) as server:
-        stream = KalshiStream(key,pem,reference=True).start()
+        leviathan = os.environ.get("ATLAS_LEVIATHAN_SHADOW", "").strip().lower() == "true"
+        stream = KalshiStream(key, pem, reference=True, volume=leviathan).start()
+        spot_streams = {}
+        if leviathan and os.environ.get("ATLAS_COINBASE_AUTHORIZED", "").strip().lower() == "true":
+            spot_streams["Coinbase"] = CoinbaseStream(volume=True).start()
+        if leviathan and os.environ.get("ATLAS_KRAKEN_AUTHORIZED", "").strip().lower() == "true":
+            spot_streams["Kraken"] = KrakenTradeStream().start()
         from oracle_reference_rest import BenchmarkRest
 
         rest = (BenchmarkRest(key,pem)
                 if os.environ.get("ATLAS_CFBENCHMARKS_REST_BACKUP","true").lower() == "true" else None)
-        worker = Thread(target=sampler,args=(stream,store,stop,rest),daemon=True)
+        worker = Thread(target=sampler,args=(stream,store,stop,rest,leviathan,spot_streams),daemon=True)
         worker.start()
         try:
             server.serve_forever()
         finally:
             stop.set()
             stream.stop.set()
+            for spot in spot_streams.values():
+                spot.stop.set()
             worker.join(timeout=3)
             if rest:
                 rest.pool.shutdown(wait=False, cancel_futures=True)
