@@ -34,6 +34,11 @@ class AtlasHQTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/healthz",False)[2]),{"status":"ok"})
         self.assertEqual(self.request("/v1/status",False)[0],401)
         self.assertEqual(self.request("/v1/oracle?asset=BTC",False)[0],401)
+        url="http://127.0.0.1:"+str(self.server.server_port)+"/v1/status"
+        with urlopen(Request(url,headers={"X-Atlas-HQ-Service-Token":self.token}),timeout=2) as response:
+            self.assertEqual(response.status,200)
+        self.assertEqual(self.request("/v1/status",True)[0],200)
+
         status,headers,body=self.request("/v1/status")
         self.assertEqual(status,200)
         self.assertEqual(headers["Cache-Control"],"private, no-store")
