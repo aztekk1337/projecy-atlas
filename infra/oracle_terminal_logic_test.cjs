@@ -7,14 +7,15 @@ function element(name) {
   classList:{_set:new Set(),contains(x){return this._set.has(x)},toggle(x,b){if(b)this._set.add(x);else this._set.delete(x)}}};
 }
 function get(q){if(!elements.has(q))elements.set(q,element(q));return elements.get(q)}
-const ts={fitContent(){this.fits=(this.fits||0)+1},setVisibleRange(r){this.range=r},getVisibleRange(){return this.range},applyOptions(o){this.opts=o},setVisibleLogicalRange(r){this.logical=r}};
+const ts={fitContent(){this.fits=(this.fits||0)+1},setVisibleRange(r){this.range=r},getVisibleRange(){return this.range},getVisibleLogicalRange(){return this.logical}, scrollToRealTime(){this.live=(this.live||0)+1},applyOptions(o){this.opts=o},setVisibleLogicalRange(r){this.logical=r}};
 const chart={series:[],timeScale:()=>ts,removeSeries(s){this.series=this.series.filter(x=>x!==s)},addSeries(type,options){const s={type,options,bars:[],lines:[],updates:0,setData(b){this.bars=b.slice()},update(b){this.updates++;this.bars=this.bars.filter(x=>x.time!==b.time).concat(b).sort((a,b)=>a.time-b.time)},createPriceLine(o){let l={opts:o,applyOptions(next){Object.assign(this.opts,next)}};this.lines.push(l);return l},removePriceLine(l){this.lines=this.lines.filter(x=>x!==l)},applyOptions(o){Object.assign(this.options,o)}};this.series.push(s);return s},remove(){}};
 const api={createChart:()=>chart,AreaSeries:'area',CandlestickSeries:'candles',CrosshairMode:{Normal:0},LineStyle:{Dashed:2,Dotted:1},LastPriceAnimationMode:{OnDataUpdate:2},createSeriesMarkers:()=>({setMarkers(m){this.markers=m},detach(){}})};
 const document={addEventListener(){},removeEventListener(){},body:{}};
-const sandbox={console,Date,Intl,window:{LightweightCharts:api},document,MutationObserver:class{observe(){}disconnect(){}}};
+const sandbox={console,Date,Intl,AbortController,window:{LightweightCharts:api},document,MutationObserver:class{observe(){}disconnect(){}}};
 vm.createContext(sandbox);
-vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '..', 'static', 'oracle', 'terminal.js'),'utf8').replace('export async function','async function')+'\nthis.test={renderTerminal,indexBars,states}',sandbox);
-const {renderTerminal,indexBars,states}=sandbox.test;
+vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '..', 'static', 'oracle', 'paper.js'), 'utf8'), sandbox);
+vm.runInContext(fs.readFileSync(require('node:path').join(__dirname, '..', 'static', 'oracle', 'terminal.js'),'utf8').replace('export async function','async function')+'\nthis.test={renderTerminal,indexBars,states,paperStates,marketPoint,chartHistory}',sandbox);
+const {renderTerminal,indexBars,states,paperStates,marketPoint,chartHistory}=sandbox.test;
 const json=o=>JSON.parse(JSON.stringify(o));
 (async()=>{
  assert.deepEqual(json(indexBars([{time:100,close:6},{time:101,close:9},{time:103,close:4},{time:112,close:8}],'candles')),[{time:100,open:6,high:9,low:4,close:4},{time:110,open:8,high:8,low:8,close:8}]);
@@ -30,9 +31,29 @@ const json=o=>JSON.parse(JSON.stringify(o));
  assert.equal(get('.oracle-terminal-delta').textContent,'$19.09 below target');
  assert.equal(get('.oracle-terminal-status').textContent,'● LIVE');
  const series=state.series;
+ get('.oracle-terminal-chart').events.wheel({});
+ assert.equal(state.following,false);
+ ts.logical={from:0,to:1};
+ const held={...ts.logical};
+
  data.bars.push({time:103,close:48044});data.price=48044;data.received++;
  await renderTerminal({parentElement,data});
  assert.equal(state.series,series);assert.equal(series.updates,1);
+ assert.deepEqual(ts.logical,held);
+ assert.equal(state.following,false);
+ get('.oracle-terminal-live').events.click();
+ assert.equal(ts.live,1);
+ assert.equal(state.following,true);
+ const quote={quote_status:'Live',quote_time:103,quote_received:104,server_time:105,yes_bid:.59,yes_ask:.61};
+ assert.equal(marketPoint({summary:quote},'yes').price,.6);
+ assert.equal(marketPoint({summary:{...quote,quote_received:106}},'yes'),null);
+ paperStates.set(get('.atlas-paper'), {account:{trades:[
+   {ticker:'a',side:'YES',at:new Date(102000).toISOString(),status:'sold',exit_at:new Date(103000).toISOString()},
+   {ticker:'other',side:'NO',at:new Date(102000).toISOString(),status:'open'}
+ ]}});
+ await renderTerminal({parentElement,data});
+ assert.deepEqual(json(state.markerLayer.markers.map(m=>m.text).filter(Boolean)),['Paper YES entry','Paper exit']);
+ paperStates.delete(get('.atlas-paper'));
  assert.equal(get('.oracle-terminal-price').textContent,'$48,044.00');
  get('.oracle-terminal-ranges').events.click({target:{closest:()=>({dataset:{range:'60'}})}});
  assert.equal(ts.range.to,103);
@@ -47,5 +68,7 @@ const json=o=>JSON.parse(JSON.stringify(o));
  data.chart_type='trade';data.asset='ETH';data.target=null;data.bars=[{time:100,open:4,high:5,low:3,close:5}];data.price=null;
  await renderTerminal({parentElement,data});assert(get('.oracle-terminal-modes').hidden);assert.equal(state.series.options.lastValueVisible,true);
  assert.equal(get('.oracle-terminal-error').textContent,'');
+ for(let i=0;i<5;i++) await renderTerminal({parentElement,data:{...data,chart_type:'index',target:{id:'c'+i,price:10}}});
+ assert.equal(chartHistory.size,3);
  console.log('Passed index conversion, gap handling, candle aggregation, target and live price labels, incremental updates, controls, marker mapping, stale state, and existing candle fallback.');
 })().catch(e=>{console.error(e);process.exitCode=1});

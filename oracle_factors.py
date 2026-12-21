@@ -36,6 +36,7 @@ def factor_snapshot(terms, ticks, quote, estimate, now):
         if value is not None and math.isfinite(value):
             values[name] = {"value": float(value), "source": source, "age_seconds": age, "role": role}
 
+    visual = {}
     record("Time remaining", (terms.closes - now).total_seconds(), "Kalshi contract clock", 0., "Gaussian input")
     source_ms = estimate.get("source_ms")
     if source_ms is not None and 0 <= at - source_ms / 1000 <= 3:
@@ -67,7 +68,7 @@ def factor_snapshot(terms, ticks, quote, estimate, now):
         moments = np.asarray([stamp for stamp, _ in history], dtype=float) / 1000
         prices = np.asarray([price for _, price in history])
         if len(prices) >= 2:
-            reference_factors(record, moments, prices, age)
+            reference_factors(record, moments, prices, age, visual)
     book = quote.get("research_book") or {}
     if (quote.get("status") == "Live" and (quote.get("contract") or {}).get("ticker") == terms.ticker
             and book and at - 3 <= book["source"] <= book["received"] <= at):
@@ -93,10 +94,10 @@ def factor_snapshot(terms, ticks, quote, estimate, now):
                 if event_age is not None:
                     record(name, book.get(field), "Kalshi book events" if is_book else "Kalshi executed trades",
                            at - flow_at + event_age)
-    return {"version": REGISTRY_VERSION, "measured": values}
+    return {"version": REGISTRY_VERSION, "measured": values, "visual": visual}
 
 
-def reference_factors(record, stamps, prices, age):
+def reference_factors(record, stamps, prices, age, visual=None):
     source = "CF Benchmarks 1 Hz"
     returns = {}
     for horizon, name in zip(HORIZONS, GROUPS["Momentum"]):
@@ -148,6 +149,8 @@ def reference_factors(record, stamps, prices, age):
             return float(level)
 
         fast, slow = ema(12), ema(26)
+        if visual is not None:
+            visual.update(ema12=fast, ema26=slow)
         record("MACD", fast - slow, source, age)
         record("EMA alignment", (fast - slow) / prices[-1], source, age)
     if len(prices) >= 60 and np.allclose(np.diff(stamps[-60:]), 1, atol=.15):

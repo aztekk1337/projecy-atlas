@@ -296,10 +296,10 @@ function renderPaper(shell, component) {
                 time:panel.querySelector(".paper-auto-time").checked},reversals:new Map(),status:"ARMED · Waiting for a new confirmed BTC call."};
             autoUi(state);message(state,"Auto paper armed. No real orders.");
         };
-        document.addEventListener("visibilitychange",function onVisibility(){
-            if(!root.isConnected){document.removeEventListener("visibilitychange",onVisibility);return;}
+        state.visibilityListener = () => {
             if(document.hidden&&state.auto.enabled)disarmAuto(state,"OFF · Tab hidden. Re-enable when ready.");
-        });
+        };
+        document.addEventListener("visibilitychange", state.visibilityListener);
         panel.querySelector(".paper-export").onclick=()=>paperExport(state.account);
         panel.querySelector(".paper-reset").onclick=()=>{
             if(Date.now()-state.resetAt>5000){state.resetAt=Date.now();message(state,"Tap Reset again within 5 seconds to clear this browser’s paper history.");return;}
