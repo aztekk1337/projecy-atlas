@@ -1,7 +1,6 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
-from io import BytesIO
 import json
 from threading import Thread
 from types import SimpleNamespace
@@ -32,7 +31,9 @@ class AtlasHQTests(unittest.TestCase):
         with r:return r.status,r.headers,r.read()
 
     def test_auth_and_read_only(self):
+        self.assertEqual(json.loads(self.request("/healthz",False)[2]),{"status":"ok"})
         self.assertEqual(self.request("/v1/status",False)[0],401)
+        self.assertEqual(self.request("/v1/oracle?asset=BTC",False)[0],401)
         status,headers,body=self.request("/v1/status")
         self.assertEqual(status,200)
         self.assertEqual(headers["Cache-Control"],"private, no-store")
