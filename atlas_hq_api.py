@@ -85,7 +85,7 @@ class SnapshotStore:
 def make_handler(store, token):
     if not isinstance(token,str) or len(token)<32 or not token.isascii() or any(c.isspace() for c in token):
         raise ValueError("Provide a separate random HQ service token (32+ characters)")
-    expected = ("Bearer " + token).encode("ascii")
+    expected = token.encode("ascii")
 
     class Handler(BaseHTTPRequestHandler):
         def version_string(self):
@@ -109,10 +109,15 @@ def make_handler(store, token):
         def do_GET(self):
             if self.path == "/healthz":
                 return self.reply(200, {"status":"ok"})
-            presented = self.headers.get("Authorization","").encode("utf-8")
-            if not hmac.compare_digest(presented, expected):
+            legacy = self.headers.get("Authorization", "")
+            direct = self.headers.get("X-Atlas-HQ-Service-Token")
+            provided = direct if direct is not None else (legacy[7:] if legacy.startswith("Bearer ") else "")
+            matched = hmac.compare_digest(provided.encode("utf-8"), expected)
+            if not matched:
                 if self.path.startswith("/v1/oracle?"):
-                    store.note("request", "service authorization rejected")
+                    source = "HQ header missing" if not provided else ("HQ token rejected" if direct is not None
+                                                                       else "legacy bearer rejected")
+                    store.note("request",source)
                 return self.reply(401, {"error":"Unauthorized"})
             url = urlsplit(self.path)
             if url.path == "/v1/status":
