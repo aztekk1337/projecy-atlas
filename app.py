@@ -1,5 +1,6 @@
 """Atlas production entry point for the read-only Oracle scanner."""
 
+from importlib import import_module, reload
 import os
 from pathlib import Path
 import re
@@ -9,7 +10,7 @@ import streamlit as st
 
 from atlas_wing_appearance import appearance_panel
 from atlas_mobile import apply_mobile_styles
-from oracle_hosted_recovery import refresh_contract_ui
+from oracle_hosted_recovery import _contract_ui_lock, refresh_contract_ui
 from oracle_feed_live_upgrade import enable_ordered_reference_recovery
 from oracle_ui import oracle_panel
 from market_dashboard import setting
@@ -43,6 +44,11 @@ if temporary_file_mode(setting):
                "Existing Prisma history is separate and untouched.")
 refresh_contract_ui()
 enable_ordered_reference_recovery()
+# A warm worker may keep the previous module even after the repository updates.
+with _contract_ui_lock:
+    _contract_ui = import_module("oracle_contract_ui")
+    if not getattr(_contract_ui, "REFERENCE_REST_BACKUP", None):
+        reload(_contract_ui)
 oracle_panel(production=True)
 
 
