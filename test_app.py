@@ -16,6 +16,7 @@ class AppSmokeTest(unittest.TestCase):
     def test_production_opens_only_the_live_oracle_scanner(self):
         quote = {"status": "Disconnected", "contract": None}
         with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.metadata", return_value=[]), \
              patch("oracle_contract_ui.server_opt_in", return_value=False):
             app = AppTest.from_file("app.py", default_timeout=30).run()
         self.assertFalse(list(app.exception), [error.message for error in app.exception])
@@ -29,6 +30,7 @@ class AppSmokeTest(unittest.TestCase):
     def test_production_navigation_changes_in_one_widget_update(self):
         quote = {"status": "Disconnected", "contract": None}
         with patch("oracle_contract_ui.contract_quote", return_value=quote), \
+             patch("oracle_contract_ui.metadata", return_value=[]), \
              patch("oracle_contract_ui.server_opt_in", return_value=False):
             app = AppTest.from_file("app.py", default_timeout=30).run()
             app.selectbox(key="oracle_asset").set_value("ETH").run()
