@@ -116,6 +116,15 @@ def contract_panel(asset, kalshi_only=False):
     chart_slot = st.container(key=STABLE_CHART_SLOT) if kalshi_only else None
     now = utc_now()
     quote = contract_quote(asset)
+    if quote.get("contract"):
+        from market_dashboard import coinbase_connection, kraken_trade_connection
+        from oracle_prereversal import attach_spot
+        streams = {}
+        if server_opt_in("ATLAS_LEVIATHAN_SHADOW") and server_opt_in("ATLAS_COINBASE_AUTHORIZED"):
+            streams["Coinbase"] = coinbase_connection()
+        if server_opt_in("ATLAS_LEVIATHAN_SHADOW") and server_opt_in("ATLAS_KRAKEN_AUTHORIZED"):
+            streams["Kraken"] = kraken_trade_connection()
+        attach_spot(quote, asset, now.timestamp(), streams)
     market = quote.get("contract")
     if not market:
         def open_now(row):
@@ -171,6 +180,8 @@ def contract_panel(asset, kalshi_only=False):
         from oracle_terminal_summary import terminal_summary
 
         research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None, display=False)
+        from oracle_reversal import enrich_estimate
+        research, quote = enrich_estimate(research, quote, ticks, forecast_at, asset=asset)
         reversal = update_reversal(terms, research, forecast_at)
         confirmed = call_snapshot(terms, forecast_at) if asset == "BTC" else None
         if (confirmed and confirmed["label"] in ("WAITING", "OBSERVING", "CONFIRMING")
@@ -201,6 +212,8 @@ def contract_panel(asset, kalshi_only=False):
     else:
         with st.container(key="oracle_forecast_summary"):
             research, forecast_at = render_live_math(terms, ticks, quote, reference_status if not ticks else None)
+            from oracle_reversal import enrich_estimate
+            research, quote = enrich_estimate(research, quote, ticks, forecast_at, asset=asset)
             guide = _public_guide(asset, terms, research, forecast_at)
             if guide:
                 st.markdown(f"#### Coinbase guide · **{settlement_call(guide['probability_yes'])}**")
@@ -362,6 +375,10 @@ def render_live_math(terms, ticks, quote, reference_status=None, display=True):
     research = live_forecast(terms, ticks, now)
     if terms:
         research["factors"] = factor_snapshot(terms, ticks, quote, research, now)
+        if quote.get("leviathan"):
+            research["leviathan"] = quote["leviathan"]
+        if quote.get("spot"):
+            research["spot"] = quote["spot"]
         attach_prime(terms, ticks, quote, research, now)
         if quote.get("microflow"):
             research["microflow"] = quote["microflow"]

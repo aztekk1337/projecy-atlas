@@ -2,8 +2,10 @@
 
 from collections import deque
 from dataclasses import dataclass, field
-from math import isfinite
+from math import isfinite, log
 
+from oracle_bocpd import BOCPD, combine as combine_bocpd
+from oracle_prereversal import EARLY_CENTERED, attach_spot, pre_reversal_features
 from oracle_prime import probability_motion
 from oracle_quant_adapter import LIVE_VERSION
 
@@ -34,6 +36,11 @@ class Radar:
     samples: deque = field(default_factory=lambda: deque(maxlen=180))
     last: dict | None = None
     drift: float = 0.
+    returns: BOCPD = field(default_factory=BOCPD)
+    flow: BOCPD = field(default_factory=lambda: BOCPD(hazard=1. / 40.))
+    odds: BOCPD = field(default_factory=lambda: BOCPD(hazard=1. / 45., beta0=1e-3))
+    last_price: float | None = None
+    last_probability: float | None = None
 
     def reset(self, ticker):
         self.ticker = ticker
@@ -43,6 +50,29 @@ class Radar:
         self.samples.clear()
         self.last = None
         self.drift = 0.
+        self.returns.reset()
+        self.flow.reset()
+        self.odds.reset()
+        self.last_price = self.last_probability = None
+
+    def _bocpd(self, estimate):
+        price = estimate.get("reference_price")
+        if price is not None and isfinite(price) and price > 0:
+            if self.last_price:
+                self.returns.update(log(price / self.last_price))
+            self.last_price = float(price)
+        p = estimate.get("probability_yes")
+        if p is not None and isfinite(p):
+            if self.last_probability is not None:
+                self.odds.update(p - self.last_probability)
+            self.last_probability = float(p)
+        leviathan = estimate.get("leviathan") or {}
+        delta = ((leviathan.get("windows") or {}).get("5") or {}).get("delta")
+        if delta is not None and isfinite(delta):
+            self.flow.update(float(delta))
+        snapshot = combine_bocpd(self.returns.snapshot(), self.flow.snapshot(), self.odds.snapshot())
+        estimate["bocpd"] = snapshot
+        return snapshot
 
     def update(self, ticker, estimate, now):
         p = estimate.get("probability_yes")
@@ -63,12 +93,14 @@ class Radar:
         self.samples.append((stamp, p))
         motion = probability_motion(list(self.samples)[-3:])
         velocity, acceleration = motion or (None, None)
+        bocpd = self._bocpd(estimate)
         raw = "YES" if p >= config.dominance else "NO" if p <= round(1 - config.dominance, 12) else None
         event, detection_seconds = None, None
         if self.dominant is None and raw:
             self.dominant = raw
         state = "Neutral or conflicting signals"
         origin = self.dominant
+        pre = pre_reversal_features(estimate, origin, now)
         if self.dominant:
             side = self.dominant
             sign = 1 if side == "YES" else -1
@@ -93,7 +125,9 @@ class Radar:
                 self.pending = None
                 self.pending_count = 0
             if event is None:
-                if centered <= 0 or (centered <= .10 and worsening and self.drift <= -.01):
+                early = (centered <= EARLY_CENTERED and pre["early_warning"]
+                         and (pre["components"] >= 1 or (bocpd.get("score") or 0) >= .55))
+                if centered <= 0 or (centered <= .10 and worsening and self.drift <= -.01) or early:
                     state = f"Potential {side}-to-{opposite} reversal"
                     if not self.warning:
                         event = "warning"
@@ -108,7 +142,8 @@ class Radar:
         prime = estimate.get("prime") or {}
         names = ("Price acceleration", "5-second return", "Order-flow imbalance",
                  "Cumulative volume delta", "Microprice deviation", "Volatility regime",
-                 "Aggressive buy volume", "Aggressive sell volume")
+                 "Aggressive buy volume", "Aggressive sell volume", "Jump detection",
+                 "Lead-lag", "Coinbase momentum", "Kraken momentum")
         measured = {name: factors[name]["value"] for name in names if name in factors}
         previous_fields = self.last.get("measured", {}) if self.last else {}
         changes = [name for name in ("Order-flow imbalance", "Microprice deviation")
@@ -134,14 +169,30 @@ class Radar:
                      "measured": measured, "sign_changes": changes, "cvd_divergence": cvd_divergence,
                      "confirming": confirming, "conflicting": conflicting, "structure": prime.get("structure", {}).get("5", {}).get("event"),
                      "model_version": LIVE_VERSION,
-                     "detection_seconds": detection_seconds}
+                     "detection_seconds": detection_seconds,
+                     "pre_reversal": pre, "bocpd": bocpd,
+                     "early_warning": bool(pre.get("early_warning") and event == "warning")}
         return self.last
+
+
+def enrich_estimate(estimate, quote, ticks, now, streams=None, asset=None):
+    """Attach causal flow, spot and factor context without changing probability_yes."""
+    quote = dict(quote or {})
+    if asset:
+        attach_spot(quote, asset, now.timestamp() if hasattr(now, "timestamp") else now, streams)
+    if quote.get("leviathan"):
+        estimate["leviathan"] = quote["leviathan"]
+    if quote.get("microflow"):
+        estimate["microflow"] = quote["microflow"]
+    if quote.get("spot"):
+        estimate["spot"] = quote["spot"]
+    return estimate, quote
 
 
 class ReversalRecorder:
     """Single collector writer for private experimental samples and immutable revision events."""
 
-    def __init__(self, root):
+    def __init__(self, root, streams=None):
         from pathlib import Path
         from oracle_jsonl import Journal
 
@@ -150,6 +201,7 @@ class ReversalRecorder:
         self.samples = None
         self.day = None
         self.radar = {}
+        self.streams = streams or {}
 
     def record(self, terms, ticks, quote, now):
         from oracle_factors import factor_snapshot
@@ -160,10 +212,9 @@ class ReversalRecorder:
 
         radar = self.radar.setdefault(terms.asset, Radar())
         estimate = live_forecast(terms, ticks, now, simulate=False)
+        estimate, quote = enrich_estimate(estimate, quote, ticks, now, self.streams, terms.asset)
         estimate["factors"] = factor_snapshot(terms, ticks, quote, estimate, now)
         attach_prime(terms, ticks, quote, estimate, now)
-        if quote.get("microflow"):
-            estimate["microflow"] = quote["microflow"]
         previous = radar.samples[-1][0] if radar.ticker == terms.ticker and radar.samples else None
         reading = radar.update(terms.ticker, estimate, now.timestamp())
         stamp = reading.get("stamp")
@@ -180,6 +231,11 @@ class ReversalRecorder:
             row["leviathan"] = flow
         if quote.get("microflow"):
             row["microflow"] = quote["microflow"]
+        if estimate.get("spot"):
+            row["spot"] = {name: {key: view.get(key) for key in
+                                  ("version", "source", "price_change_5s", "price_change_15s",
+                                   "absorption", "exhaustion", "divergence", "last_price")}
+                           for name, view in estimate["spot"].items()}
         self.samples.put(key, row)
         if reading["event"]:
             self.events.put(key, row)

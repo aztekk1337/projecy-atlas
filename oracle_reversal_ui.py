@@ -68,6 +68,13 @@ def reversal_panel(reading):
             st.caption("Market factor sign changed · " + ", ".join(reading["sign_changes"]))
         if reading["cvd_divergence"]:
             st.caption("The five-second index move and signed Kalshi trade volume point in opposite directions.")
+        pre = reading.get("pre_reversal") or {}
+        if pre.get("score"):
+            st.caption(f"Pre-reversal score {pre['score']:.2f}"
+                       + (f" · target {pre['target_side']}" if pre.get("target_side") else ""))
+        bocpd = reading.get("bocpd") or {}
+        if bocpd.get("changepoint_probability") is not None:
+            st.caption(f"Changepoint probability {bocpd['changepoint_probability']:.2f}")
         if reading["structure"]:
             st.write(reading["structure"])
         if reading["measured"]:
