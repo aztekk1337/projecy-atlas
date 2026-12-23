@@ -677,6 +677,7 @@ class KalshiStream(MarketSocket):
                 if volume_data:
                     volume_data["liquidity"] = snapshot
             return {"contract": dict(contract), "status": status, "event": observation,
+                    "book_event": book, "ticker_event": quote,
                     "leviathan": volume_data,
                     "research_book": research,
                     "volume_observation": volume, "depth_5": depth,

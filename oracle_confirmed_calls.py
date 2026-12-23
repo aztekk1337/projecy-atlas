@@ -3,10 +3,24 @@ from datetime import timedelta
 from decimal import Decimal, ROUND_CEILING
 import math
 
-from oracle_sql_archive import journal
 from oracle_jsonl import utc, utc_now
 from oracle_quant_adapter import live_forecast
 from oracle_reversal import enrich_estimate
+
+
+def _journal(root, name):
+    """Open a contract journal without requiring PostgreSQL at import time."""
+    try:
+        from oracle_sql_archive import journal
+    except ImportError:
+        from pathlib import Path
+        from oracle_jsonl import Journal
+        if not isinstance(root, (str, Path)):
+            raise
+        path = Path(root)
+        path.mkdir(parents=True, mode=0o700, exist_ok=True)
+        return Journal(path / name)
+    return journal(root, name)
 
 VERSION = "atlas-confirmed-v1"
 MIN_OBSERVATION = timedelta(minutes=1)
@@ -146,8 +160,8 @@ def evidence(terms, estimate, quote, now):
 
 class ConfirmedCalls:
     def __init__(self, root, clock=utc_now, streams=None):
-        self.contracts = journal(root, "confirmed-btc-contracts.jsonl")
-        self.calls = journal(root, "confirmed-btc-calls.jsonl")
+        self.contracts = _journal(root, "confirmed-btc-contracts.jsonl")
+        self.calls = _journal(root, "confirmed-btc-calls.jsonl")
         self.clock = clock
         self.streak = None
         self.streams = streams or {}
