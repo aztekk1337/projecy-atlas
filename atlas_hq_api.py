@@ -15,6 +15,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from atlas_hq_leviathan import age_leviathan, leviathan_shadow
+from oracle_advisor import OracleAdvisor, empty_advisor
 
 ASSETS = ("BTC", "ETH", "SOL", "XRP")
 KELLY_CAP = 0.05
@@ -350,6 +351,7 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, 
     from oracle_quant_adapter import live_forecast, settlement_call
     from oracle_reversal import Radar, enrich_estimate
     radars = {asset: Radar() for asset in ASSETS}
+    advisors = {asset: OracleAdvisor() for asset in ASSETS}
 
     while not stop.is_set():
         for asset in ASSETS:
@@ -359,6 +361,7 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, 
                 terms = official_terms(asset, quote.get("contract"))
                 if terms is None or not terms.opened <= now < terms.closes:
                     radars[asset] = Radar()
+                    advisors[asset].end_cycle()
                     store.put(asset, None)
                     if asset == "BTC":
                         error = quote.get("error")
@@ -410,6 +413,23 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, 
                 model = wire_snapshot(asset, terms, ticks, research, now, transport)
                 enrich(model, terms, research, quote, reversal, now, settlement_call)
                 attach_research_fields(model, terms, research, quote, reversal, now)
+                try:
+                    book = dict(model.get("book") or {})
+                    if "volume" not in book:
+                        observed = (quote.get("volume_observation") or {}).get("volume")
+                        if type(observed) in (int, float):
+                            book["volume"] = observed
+                    probability = research.get("probability_yes")
+                    if probability is None:
+                        probability = (model.get("experimental") or {}).get("yes")
+                    model["advisor"] = advisors[asset].update(
+                        terms.ticker, terms.opened, (model.get("index") or {}).get("value"),
+                        probability, now, book=book or None, quote=quote,
+                        early_warning=bool(model.get("early_warning")),
+                        pre_reversal=model.get("pre_reversal"), reversal=reversal,
+                        ev_yes=model.get("ev_yes"), ev_no=model.get("ev_no"))
+                except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
+                    model["advisor"] = empty_advisor(now)
                 if leviathan:
                     try:
                         model["leviathan"] = leviathan_shadow(asset, terms.ticker, quote, spot_streams or {}, now.timestamp())

@@ -252,3 +252,19 @@ class SamplerResearchTests(unittest.TestCase):
         self.assertIn("pre_reversal", payload)
         self.assertIn("book_age_ms", payload["book"])
         self.assertEqual(payload["kelly_cap"], .05)
+        advisor = payload["advisor"]
+        for key in ("locked_call", "locked_at_ms", "action", "reasons", "sit_out_flags",
+                    "market_flow", "session_utc_hour", "open_move_pct"):
+            self.assertIn(key, advisor)
+        self.assertIn(advisor["locked_call"], ("YES", "NO", "SIT_OUT"))
+        self.assertIn(advisor["action"], ("ENTER_YES", "ENTER_NO", "WAIT", "SIT_OUT"))
+        self.assertIsInstance(advisor["reasons"], list)
+        self.assertGreaterEqual(len(advisor["reasons"]), 1)
+        self.assertLessEqual(len(advisor["reasons"]), 4)
+        for flag in ("chop_box", "flat_open", "thin_session", "wide_spread", "low_volume"):
+            self.assertIn(flag, advisor["sit_out_flags"])
+            self.assertIsInstance(advisor["sit_out_flags"][flag], bool)
+        for key in ("yes_open_mid", "yes_drift_cents", "smart_money", "spread_cents", "volume"):
+            self.assertIn(key, advisor["market_flow"])
+        self.assertEqual(body["experimental"]["yes"], forecast["probability_yes"])
+        self.assertIn("advisor", body)
