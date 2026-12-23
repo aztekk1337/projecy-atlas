@@ -1,6 +1,7 @@
 """Experimental 15-minute reference-price classifier, not a Kalshi outcome model."""
 import math
 import pandas as pd
+from oracle_bocpd import BOCPD
 
 HORIZON=15
 VERSION="momentum-regime-v1"
@@ -66,10 +67,16 @@ def forecast(series, now):
     accuracy=sum((p0>=.5)==bool(y) for p0,y in predictions)/len(test)
     base=sum(y for _,y in train)/len(train)
     baseline=sum((base-y)**2 for _,y in predictions)/len(test)
+    detector=BOCPD(hazard=1/30,max_run=60)
+    logs=s.map(lambda x: math.log(x) if pd.notna(x) else float("nan"))
+    for change in logs.diff().dropna().iloc[-60:]:
+        detector.update(float(change))
+    bocpd=detector.snapshot()
     return dict(version=VERSION,p_up=p,regime=current,similar=n,training=len(train),holdout=len(test),
                 brier=brier,baseline_brier=baseline,accuracy=accuracy,
                 at=s.index[-1].isoformat(),target=(s.index[-1]+pd.Timedelta(minutes=HORIZON)).isoformat(),
-                reference=float(s.iloc[-1])),""
+                reference=float(s.iloc[-1]),bocpd=bocpd,
+                changepoint_probability=bocpd.get("changepoint_probability")),""
 
 def record(log,asset,result):
     # No overlapping observations for one asset; do not overwrite predictions.

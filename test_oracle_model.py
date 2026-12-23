@@ -17,6 +17,8 @@ class OracleTests(unittest.TestCase):
         self.assertGreater(model["p_up"],0)
         self.assertLess(model["p_up"],1)
         self.assertGreaterEqual(model["holdout"],20)
+        self.assertIn("bocpd", model)
+        self.assertIsNotNone(model["changepoint_probability"])
         self.assertEqual(pd.Timestamp(model["target"])-pd.Timestamp(model["at"]),pd.Timedelta(minutes=15))
         self.assertIsNone(forecast(s,now+pd.Timedelta(minutes=4))[0])
     def test_future_bar_not_used(self):

@@ -65,16 +65,24 @@ def vector(row):
 REFERENCE_FACTORS = ("5-second return", "30-second return", "3-minute return",
                      "Short realized volatility", "Medium realized volatility", "Volatility regime",
                      "Bollinger position", "RSI", "MACD")
+PREREVERSAL_FACTORS = ("Jump detection", "Lead-lag", "Coinbase momentum", "Kraken momentum",
+                       "Price dispersion", "Trend agreement")
 
 
-def factor_vector(row, excluded=()):
+def factor_vector(row, excluded=(), names=REFERENCE_FACTORS):
     snapshot = row.get("factors") or {}
     measured = snapshot.get("measured", {}) if snapshot.get("version") == REGISTRY_VERSION else {}
     values = []
-    for name in REFERENCE_FACTORS:
+    for name in names:
         if name not in excluded:
             item = measured.get(name)
             values.extend((item["value"] if item else 0., float(item is not None)))
+    bocpd = row.get("bocpd") or (row.get("pre_reversal") or {})
+    if names is PREREVERSAL_FACTORS or names == REFERENCE_FACTORS + PREREVERSAL_FACTORS:
+        score = bocpd.get("score")
+        change = bocpd.get("changepoint_probability")
+        values.extend((score if score is not None else 0., float(score is not None),
+                       change if change is not None else 0., float(change is not None)))
     return values
 
 
@@ -97,6 +105,9 @@ def factor_challengers(training, holdout):
         "independent_reference_factors": fit(False, columns()),
         "market_informed_factors": fit(True, columns()),
         "independent_without_momentum": fit(False, columns(REFERENCE_FACTORS[:3])),
+        "market_informed_prereversal_factors": fit(True, (
+            [factor_vector(row, names=REFERENCE_FACTORS + PREREVERSAL_FACTORS) for _, _, row in training],
+            [factor_vector(row, names=REFERENCE_FACTORS + PREREVERSAL_FACTORS) for _, _, row, _ in holdout])),
     }
 
 

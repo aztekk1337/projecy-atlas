@@ -93,6 +93,23 @@ class ConfirmedTest(TestCase):
         quote["contract"]["ticker"] = "different"
         self.assertIsNone(evidence(self.terms, estimate, quote, self.now))
 
+    def test_momentum_veto_unless_pre_reversal_setup(self):
+        estimate, quote = self.inputs(self.now, p=.80)
+        estimate["reference_momentum"] = -.002
+        self.assertIsNone(evidence(self.terms, estimate, quote, self.now))
+        estimate["pre_reversal"] = {"score": .82, "target_side": "YES", "early_warning": True}
+        row = evidence(self.terms, estimate, quote, self.now)
+        self.assertIsNotNone(row)
+        self.assertTrue(row["reversal_aware"])
+        self.assertEqual(row["pick"], "YES")
+
+    def test_conformal_and_meta_label_are_recorded_on_eligible_calls(self):
+        estimate, quote = self.inputs(self.now)
+        row = evidence(self.terms, estimate, quote, self.now)
+        self.assertGreaterEqual(row["meta_label"], .62)
+        self.assertLessEqual(row["conformal_nonconformity"], .42)
+        self.assertFalse(row["reversal_aware"])
+
     def test_duplicate_source_does_not_confirm(self):
         with TemporaryDirectory() as root:
             book = ConfirmedCalls(Path(root))

@@ -28,7 +28,38 @@ class FactorTests(TestCase):
         self.assertNotIn("Partial settlement average", values)
         self.assertNotIn("Kraken momentum", values)
         self.assertNotIn("Trade intensity", values)
+        self.assertIn("Jump detection", values)
+        self.assertGreaterEqual(values["Jump detection"]["value"], 0.)
+        self.assertLessEqual(values["Jump detection"]["value"], 1.)
         self.assertTrue(set(values) <= set(names))
+
+    def test_cross_exchange_lead_lag_and_dispersion(self):
+        at = self.now.timestamp()
+        coinbase = [(at - 20 + i, 50040 + i * .4) for i in range(21)]
+        kraken = [(at - 20 + i, 50041 + i * .35) for i in range(21)]
+        quote = {"spot": {
+            "Coinbase": {"source": at - .2, "price_change_5s": .0012, "price_change_15s": .002,
+                         "last_price": coinbase[-1][1], "prices": coinbase,
+                         "windows": {"5": {"delta": 80.}, "15": {"delta": 140.}}},
+            "Kraken": {"source": at - .3, "price_change_5s": .0009, "price_change_15s": .0015,
+                       "last_price": kraken[-1][1], "prices": kraken,
+                       "windows": {"5": {"delta": 40.}, "15": {"delta": 70.}}},
+        }}
+        values = factor_snapshot(self.terms, self.ticks, quote, self.estimate, self.now)
+        measured = values["measured"]
+        self.assertIn("Coinbase momentum", measured)
+        self.assertIn("Kraken momentum", measured)
+        self.assertIn("Price dispersion", measured)
+        self.assertIn("Trend agreement", measured)
+        self.assertGreater(measured["Trend agreement"]["value"], 0)
+        self.assertIn("Lead-lag", measured)
+        self.assertIn("spot_cvd_divergence", values["visual"])
+
+    def test_jump_share_rises_after_a_discontinuous_move(self):
+        jumped = [dict(tick) for tick in self.ticks]
+        jumped[-1]["price"] = jumped[-2]["price"] * 1.01
+        values = factor_snapshot(self.terms, jumped, {}, self.estimate, self.now)["measured"]
+        self.assertGreater(values["Jump detection"]["value"], 0.)
 
     def test_books_are_ticker_and_receipt_gated(self):
         at = self.now.timestamp()

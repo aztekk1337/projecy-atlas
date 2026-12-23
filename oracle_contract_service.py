@@ -145,6 +145,7 @@ class ContractWorker:
         self.models = {}
         self.reversal = None
         self.microflow = False
+        self.spot = {}
         self.last_sample = {}
         self.retrain_at = 0.
         self.resolve_at = 0.
@@ -179,6 +180,9 @@ class ContractWorker:
                 self.models = {asset: train(examples, outcomes, asset) for asset in ASSETS}
         for asset in ASSETS:
             quote = self.market.view(asset, now.timestamp())
+            if self.spot:
+                from oracle_prereversal import attach_spot
+                attach_spot(quote, asset, now.timestamp(), self.spot)
             terms = official_terms(asset, quote.get("contract"))
             if terms is None:
                 continue
@@ -276,6 +280,9 @@ class ContractWorker:
             try:
                 now = utc_now()
                 quote = self.market.view("BTC", now.timestamp())
+                if self.spot:
+                    from oracle_prereversal import attach_spot
+                    attach_spot(quote, "BTC", now.timestamp(), self.spot)
                 terms = official_terms("BTC", quote.get("contract"))
                 if terms:
                     ticks = (self.market.reference_ticks(terms.index, now)
@@ -330,6 +337,22 @@ def archive_path(get=os.environ.get):
     return SqlArchive(dsn, str(local) if local else None) if dsn else local
 
 
+def start_spot_streams(get=os.environ.get):
+    streams = {}
+    if str(get("ATLAS_LEVIATHAN_SHADOW", "")).strip().lower() != "true":
+        return streams
+    try:
+        if str(get("ATLAS_COINBASE_AUTHORIZED", "")).strip().lower() == "true":
+            from market_streams import CoinbaseStream
+            streams["Coinbase"] = CoinbaseStream(volume=True).start()
+        if str(get("ATLAS_KRAKEN_AUTHORIZED", "")).strip().lower() == "true":
+            from market_streams import KrakenTradeStream
+            streams["Kraken"] = KrakenTradeStream().start()
+    except (OSError, ValueError, TypeError):
+        print("Oracle spot trade streams unavailable.", flush=True)
+    return streams
+
+
 def start_contract_worker(market, root, get=os.environ.get, feed=None, ledger=None):
     if not market or not root:
         return None
@@ -346,6 +369,10 @@ def start_contract_worker(market, root, get=os.environ.get, feed=None, ledger=No
 
         worker.reversal = ReversalRecorder(local_archive_path(get))
     worker.microflow = str(get("ATLAS_MICROFLOW_SHADOW", "")).strip().lower() == "true"
+    worker.spot = start_spot_streams(get)
+    worker.archive.confirmed_calls.streams = worker.spot
+    if worker.reversal:
+        worker.reversal.streams = worker.spot
     from atlas_worker import supervise_worker
 
     supervise_worker("oracle-contract-worker", worker.run)

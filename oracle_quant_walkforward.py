@@ -57,4 +57,14 @@ def nested_midpoint(train, holdout):
     return {"status": "evaluated_not_promoted", "model_family": chosen[0], "setting": chosen[1],
             "inner_folds": len(inner), "mae_cents": float(100 * np.mean(np.abs(error))),
             "rmse_cents": float(100 * np.sqrt(np.mean(error ** 2))),
-            "forecast_interval_90_coverage": float(np.mean((interval_low <= actual) & (actual <= interval_high)))}
+            "forecast_interval_90_coverage": float(np.mean((interval_low <= actual) & (actual <= interval_high))),
+            "conformal_abs_residual_90": float(np.quantile(np.abs(residuals[chosen]), .9))}
+
+
+def conformal_threshold(scores, alpha=.1):
+    """Split-conformal quantile of nonconformity scores; None when the sample is tiny."""
+    values = np.asarray([score for score in scores if score is not None], dtype=float)
+    if values.size < 8:
+        return None
+    rank = min(values.size - 1, int(np.ceil((values.size + 1) * (1 - alpha)) - 1))
+    return float(np.partition(values, rank)[rank])
