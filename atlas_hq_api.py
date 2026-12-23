@@ -12,6 +12,7 @@ import math
 import os
 from threading import Event, Lock, Thread
 import time
+import traceback
 from urllib.parse import parse_qs, urlsplit
 
 from atlas_hq_leviathan import age_leviathan, leviathan_shadow
@@ -176,33 +177,41 @@ def attach_kalshi_edge(model, probability):
                  kelly_cap=KELLY_CAP)
 
 
-def confirmed_gates(terms, research, quote, reversal, now):
-    from oracle_confirmed_calls import (conformal_nonconformity, evaluate_evidence,
-                                        meta_label, reversal_setup)
+def unavailable_confirmed_call():
+    return {"status": "abstain", "reason": "Confirmed-call gates unavailable",
+            "meta_label": None, "conformal_nonconformity": None, "reversal_aware": False}
 
-    estimate = dict(research or {})
-    if reversal:
-        estimate["reversal"] = reversal
-        estimate["pre_reversal"] = reversal.get("pre_reversal")
-        estimate["bocpd"] = reversal.get("bocpd")
-    signal, reason = evaluate_evidence(terms, estimate, quote, now)
-    gates = {"status": "eligible" if signal else "abstain", "reason": reason,
-             "meta_label": None, "conformal_nonconformity": None, "reversal_aware": False}
-    if signal:
-        gates.update(meta_label=signal.get("meta_label"),
-                     conformal_nonconformity=signal.get("conformal_nonconformity"),
-                     reversal_aware=bool(signal.get("reversal_aware")),
-                     pick=signal.get("pick"))
+
+def confirmed_gates(terms, research, quote, reversal, now):
+    try:
+        from oracle_confirmed_calls import (conformal_nonconformity, evaluate_evidence,
+                                            meta_label, reversal_setup)
+
+        estimate = dict(research or {})
+        if reversal:
+            estimate["reversal"] = reversal
+            estimate["pre_reversal"] = reversal.get("pre_reversal")
+            estimate["bocpd"] = reversal.get("bocpd")
+        signal, reason = evaluate_evidence(terms, estimate, quote, now)
+        gates = {"status": "eligible" if signal else "abstain", "reason": reason,
+                 "meta_label": None, "conformal_nonconformity": None, "reversal_aware": False}
+        if signal:
+            gates.update(meta_label=signal.get("meta_label"),
+                         conformal_nonconformity=signal.get("conformal_nonconformity"),
+                         reversal_aware=bool(signal.get("reversal_aware")),
+                         pick=signal.get("pick"))
+            return gates
+        p = estimate.get("probability_yes")
+        t = (estimate.get("simulation") or {}).get("probability_yes")
+        if type(p) in (int, float) and type(t) in (int, float) and math.isfinite(p) and math.isfinite(t):
+            side = "YES" if p >= .5 else "NO"
+            confidence = min(p, t) if side == "YES" else min(1 - p, 1 - t)
+            gates.update(meta_label=meta_label(side, confidence, p, t, estimate, quote, now),
+                         conformal_nonconformity=conformal_nonconformity(confidence, p, t, quote, estimate),
+                         reversal_aware=bool(reversal_setup(side, estimate)))
         return gates
-    p = estimate.get("probability_yes")
-    t = (estimate.get("simulation") or {}).get("probability_yes")
-    if type(p) in (int, float) and type(t) in (int, float) and math.isfinite(p) and math.isfinite(t):
-        side = "YES" if p >= .5 else "NO"
-        confidence = min(p, t) if side == "YES" else min(1 - p, 1 - t)
-        gates.update(meta_label=meta_label(side, confidence, p, t, estimate, quote, now),
-                     conformal_nonconformity=conformal_nonconformity(confidence, p, t, quote, estimate),
-                     reversal_aware=bool(reversal_setup(side, estimate)))
-    return gates
+    except Exception:
+        return unavailable_confirmed_call()
 
 
 def attach_research_fields(model, terms, research, quote, reversal, now):
@@ -215,10 +224,8 @@ def attach_research_fields(model, terms, research, quote, reversal, now):
     model["lead_lag"] = factor_value(factors, "Lead-lag")
     try:
         model["confirmed_call"] = confirmed_gates(terms, research, quote, reversal, now)
-    except (AttributeError, ArithmeticError, KeyError, TypeError, ValueError):
-        model["confirmed_call"] = {"status": "abstain", "reason": "Confirmed-call gates unavailable",
-                                   "meta_label": None, "conformal_nonconformity": None,
-                                   "reversal_aware": False}
+    except Exception:
+        model["confirmed_call"] = unavailable_confirmed_call()
 
 
 class SnapshotStore:
@@ -457,8 +464,10 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, 
                     else:
                         stage = "no fresh official BTC tick"
                     store.note("feed",stage)
-            except (AttributeError, ArithmeticError, TypeError, ValueError, KeyError):
-                # Fail closed; an old payload expires instead of presenting a stale quote.
+            except Exception:
+                # Keep the sampler thread alive so one asset or enrichment failure
+                # cannot leave the snapshot store empty forever.
+                traceback.print_exc()
                 if asset == "BTC":
                     store.note("feed","sample could not be assembled")
                 continue

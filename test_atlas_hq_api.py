@@ -1,16 +1,19 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
+import importlib
 import json
 import math
+import sys
 from threading import Event, Thread
 from types import SimpleNamespace
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from atlas_hq_api import (SnapshotStore, enrich, kalshi_fee, make_handler, net_ev,
+from atlas_hq_api import (SnapshotStore, confirmed_gates, enrich, kalshi_fee, make_handler, net_ev,
                           quarter_kelly, sampler, wire_snapshot)
 from atlas_scheduled import fee
 from oracle_contract_data import Terms
@@ -268,3 +271,90 @@ class SamplerResearchTests(unittest.TestCase):
             self.assertIn(key, advisor["market_flow"])
         self.assertEqual(body["experimental"]["yes"], forecast["probability_yes"])
         self.assertIn("advisor", body)
+
+    def test_sampler_survives_enrichment_failure_and_publishes_snapshot(self):
+        now = datetime.now(timezone.utc)
+        terms = open_terms(now)
+        if (terms.closes - now).total_seconds() <= 60:
+            self.skipTest("Need the official partial settlement window in the final minute")
+        ticks = reference_ticks(now)
+        at = now.timestamp()
+        quote = {"contract": market_row(terms), "status": "Live",
+                 "event": {"source": at, "received": at},
+                 "book_event": {"source": at - 4.5, "received": at - 4.5},
+                 "ticker_event": {"source": at, "received": at},
+                 "yes_bid": .48, "yes_ask": .50, "no_bid": .50, "no_ask": .52}
+
+        class Stream:
+            def view(self, asset):
+                return quote if asset == "BTC" else {"contract": None, "status": "Connecting"}
+
+            def reference_chart_ticks(self, index, sampled):
+                return ticks if index == "BRTI" else []
+
+            def micro_view(self, ticker, sampled):
+                return None
+
+        store = SnapshotStore()
+        stop = Event()
+        with patch("atlas_hq_api.confirmed_gates", side_effect=RuntimeError("enrichment boom")):
+            worker = Thread(target=sampler, args=(Stream(), store, stop), daemon=True)
+            worker.start()
+            try:
+                body = None
+                deadline = time.time() + 3
+                while time.time() < deadline:
+                    body = store.get("BTC")
+                    if body and body.get("experimental", {}).get("yes") is not None:
+                        break
+                    time.sleep(.05)
+                self.assertTrue(worker.is_alive())
+            finally:
+                stop.set()
+                worker.join(2)
+        self.assertIsNotNone(body)
+        self.assertIsNotNone(body["experimental"]["yes"])
+        self.assertEqual(body["confirmed_call"]["status"], "abstain")
+        self.assertEqual(body["confirmed_call"]["reason"], "Confirmed-call gates unavailable")
+        self.assertFalse(worker.is_alive())
+
+
+class ConfirmedCallsImportTests(unittest.TestCase):
+    def test_confirmed_calls_and_gates_work_when_psycopg_is_blocked(self):
+        blocked = {"psycopg": None}
+        drop = [name for name in list(sys.modules)
+                if name in {"oracle_confirmed_calls", "oracle_sql_archive", "oracle_quota"}
+                or name == "psycopg" or name.startswith("psycopg.")]
+        saved = {name: sys.modules[name] for name in drop if name in sys.modules}
+        try:
+            for name in drop:
+                sys.modules.pop(name, None)
+            with patch.dict(sys.modules, blocked):
+                confirmed = importlib.import_module("oracle_confirmed_calls")
+                confirmed = importlib.reload(confirmed)
+                self.assertTrue(callable(confirmed.conformal_nonconformity))
+                self.assertTrue(callable(confirmed.evaluate_evidence))
+                self.assertTrue(callable(confirmed.meta_label))
+                self.assertTrue(callable(confirmed.reversal_setup))
+                now = datetime(2026, 12, 23, 12, 5, tzinfo=timezone.utc)
+                terms = open_terms(now)
+                at = now.timestamp()
+                research = {"probability_yes": .80, "simulation": {"probability_yes": .80},
+                            "source_ms": at * 1000, "reference_momentum": .001}
+                quote = {"contract": {"ticker": terms.ticker}, "status": "Live",
+                         "event": {"source": at, "received": at},
+                         "yes_bid": .58, "yes_ask": .60, "no_bid": .38, "no_ask": .40}
+                gates = confirmed_gates(terms, research, quote, {}, now)
+                self.assertIn(gates["status"], ("eligible", "abstain"))
+                self.assertIn("meta_label", gates)
+                self.assertIn("conformal_nonconformity", gates)
+                self.assertIn("reversal_aware", gates)
+                self.assertNotEqual(gates.get("reason"), "Confirmed-call gates unavailable")
+        finally:
+            for name in list(sys.modules):
+                if (name in {"oracle_confirmed_calls", "oracle_sql_archive", "oracle_quota"}
+                        or name == "psycopg" or name.startswith("psycopg.")):
+                    sys.modules.pop(name, None)
+            sys.modules.update(saved)
+            if "oracle_confirmed_calls" not in sys.modules:
+                importlib.import_module("oracle_confirmed_calls")
