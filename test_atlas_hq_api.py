@@ -14,10 +14,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from atlas_hq_api import (FRESH_WINDOW_SECONDS, SNAPSHOT_TTL_MS, SnapshotStore, confirmed_gates, enrich,
+from atlas_hq_api import (ASSETS, FRESH_WINDOW_SECONDS, SNAPSHOT_TTL_MS, SnapshotStore, confirmed_gates, enrich,
                           kalshi_fee, make_handler, net_ev, quarter_kelly, sampler, wire_snapshot)
 from atlas_scheduled import fee
-from oracle_contract_data import Terms
+from live_data import SERIES
+from oracle_contract_data import INDICES, Terms
 from oracle_quant_adapter import live_forecast, settlement_call
 
 
@@ -132,20 +133,30 @@ class AtlasHQTests(unittest.TestCase):
         self.assertEqual(sent, [200, 200])
 
 
-def open_terms(now):
+ASSET_FIXTURES = {
+    "BTC": ("BRTI", Decimal("50000"), 2),
+    "ETH": ("ETHUSDRTI", Decimal("3200"), 2),
+    "SOL": ("SOLUSDRTI", Decimal("140.25"), 4),
+    "XRP": ("XRPUSDRTI", Decimal("2.15"), 4),
+}
+
+
+def open_terms(now, asset="BTC"):
     opened = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
-    return Terms("BTC", "KXBTC15M-FIXTURE", opened, opened + timedelta(minutes=15),
-                 Decimal("50000"), "BRTI", 2)
+    rule_id, target, precision = ASSET_FIXTURES[asset]
+    return Terms(asset, f"{SERIES[asset]}-FIXTURE", opened, opened + timedelta(minutes=15),
+                 target, INDICES[asset], precision)
 
 
 def market_row(terms):
+    rule_id, _target, precision = ASSET_FIXTURES[terms.asset]
     return {
         "ticker": terms.ticker, "open": terms.opened.isoformat(), "close": terms.closes.isoformat(),
         "floor_strike": float(terms.target), "strike_type": "greater_or_equal",
-        "rules": "If the simple average of the sixty seconds of CF Benchmarks' BRTI before close "
-                 "is at least the simple average of the sixty seconds of CF Benchmarks' BRTI "
+        "rules": f"If the simple average of the sixty seconds of CF Benchmarks' {rule_id} before close "
+                 f"is at least the simple average of the sixty seconds of CF Benchmarks' {rule_id} "
                  "before open, then the market resolves to Yes.",
-        "secondary_rules": "Rounded to the nearest 2 decimal places.",
+        "secondary_rules": f"Rounded to the nearest {precision} decimal places.",
     }
 
 
@@ -380,6 +391,92 @@ class SamplerResearchTests(unittest.TestCase):
         self.assertEqual(body["confirmed_call"]["status"], "abstain")
         self.assertEqual(body["confirmed_call"]["reason"], "Confirmed-call gates unavailable")
         self.assertFalse(worker.is_alive())
+
+    def _run_rest_sampler(self, socket_ticks_for):
+        now = datetime.now(timezone.utc)
+        terms = {asset: open_terms(now, asset) for asset in ASSETS}
+        if (terms["BTC"].closes - now).total_seconds() <= 60:
+            self.skipTest("Need the official partial settlement window in the final minute")
+        quotes = {}
+        for asset, term in terms.items():
+            at = now.timestamp()
+            quotes[asset] = {"contract": market_row(term), "status": "Live",
+                             "event": {"source": at, "received": at},
+                             "book_event": {"source": at, "received": at},
+                             "ticker_event": {"source": at, "received": at},
+                             "yes_bid": .48, "yes_ask": .50, "no_bid": .50, "no_ask": .52}
+
+        class Stream:
+            def view(self, asset):
+                return quotes[asset]
+
+            def reference_chart_ticks(self, index, sampled):
+                return socket_ticks_for(index, sampled)
+
+            def micro_view(self, ticker, sampled):
+                return None
+
+        class Rest:
+            def __init__(self):
+                self.calls = []
+
+            def view(self, index_id="BRTI"):
+                self.calls.append(index_id)
+                sampled = time.time()
+                price = float(ASSET_FIXTURES[next(asset for asset, term in terms.items()
+                                                  if term.index == index_id)][1])
+                ticks = [{"source_ms": int(sampled * 1000) - (59 - i) * 1000,
+                          "price": price, "window": None, "received": sampled,
+                          "transport": "CF Benchmarks REST"}
+                         for i in range(60)]
+                return ticks, "REST returned a fresh official tick"
+
+        store = SnapshotStore()
+        stop = Event()
+        rest = Rest()
+        worker = Thread(target=sampler, args=(Stream(), store, stop, rest), daemon=True)
+        worker.start()
+        bodies = {}
+        try:
+            deadline = time.time() + 4
+            while time.time() < deadline:
+                bodies = {asset: store.get(asset) for asset in ASSETS}
+                if all(body and body.get("index", {}).get("status") == "fresh"
+                       and body.get("transport") == "rest" for body in bodies.values()):
+                    break
+                time.sleep(.05)
+        finally:
+            stop.set()
+            worker.join(2)
+        return terms, rest, bodies
+
+    def test_sampler_uses_rest_backup_for_all_assets_when_socket_ticks_are_missing(self):
+        terms, rest, bodies = self._run_rest_sampler(lambda index, sampled: [])
+        self.assertEqual(set(rest.calls), {term.index for term in terms.values()})
+        for asset in ASSETS:
+            body = bodies[asset]
+            self.assertIsNotNone(body, asset)
+            self.assertEqual(body["index"]["status"], "fresh", asset)
+            self.assertEqual(body["transport"], "rest", asset)
+            self.assertIsNotNone(body["index"]["value"], asset)
+
+    def test_sampler_uses_rest_backup_when_socket_ticks_are_stale(self):
+        def stale(index, sampled):
+            asset = next(name for name, official in INDICES.items() if official == index)
+            price = float(ASSET_FIXTURES[asset][1])
+            at = sampled.timestamp() - 5
+            return [{"source_ms": int(at * 1000) - (59 - i) * 1000,
+                     "price": price, "window": None, "received": at}
+                    for i in range(60)]
+
+        terms, rest, bodies = self._run_rest_sampler(stale)
+        self.assertTrue({"ETHUSD_RTI", "SOLUSD_RTI", "XRPUSD_RTI"} <= set(rest.calls))
+        self.assertIn("BRTI", rest.calls)
+        for asset in ("ETH", "SOL", "XRP"):
+            body = bodies[asset]
+            self.assertIsNotNone(body, asset)
+            self.assertEqual(body["index"]["status"], "fresh", asset)
+            self.assertEqual(body["transport"], "rest", asset)
 
 
 class ConfirmedCallsImportTests(unittest.TestCase):

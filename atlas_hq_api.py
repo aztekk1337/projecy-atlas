@@ -406,11 +406,18 @@ def sampler(stream, store, stop, rest=None, leviathan=False, spot_streams=None, 
                 reversal = radars[asset].update(terms.ticker, research, now.timestamp())
                 transport = "websocket"
                 rest_status = None
-                if asset == "BTC" and rest and (not ticks or (research.get("warmup_ticks") is not None
-                                                        and (terms.closes - now).total_seconds() > 60)):
+                socket_age = None
+                if ticks:
+                    source_ms = ticks[-1].get("source_ms")
+                    if type(source_ms) is int:
+                        socket_age = now.timestamp() - source_ms / 1000
+                socket_needs_rest = not ticks or socket_age is None or socket_age > 3
+                warming = (research.get("warmup_ticks") is not None
+                           and (terms.closes - now).total_seconds() > 60)
+                if rest and (socket_needs_rest or warming):
                     from oracle_reference_rest import merge_verified_ticks
 
-                    rest_ticks, rest_status = rest.view()
+                    rest_ticks, rest_status = rest.view(terms.index)
                     at = datetime.now(timezone.utc)
                     combined, mismatch = merge_verified_ticks(ticks, rest_ticks, at.timestamp())
                     if not mismatch and any(t.get("transport") == "CF Benchmarks REST" for t in combined):
