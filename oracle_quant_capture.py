@@ -57,6 +57,20 @@ class QuantArchive:
         attach_prime(terms, ticks, quote, estimate, now)
         if quote.get("microflow"):
             estimate["microflow"] = quote["microflow"]
+        if quote.get("leviathan"):
+            estimate["leviathan"] = quote["leviathan"]
+        if quote.get("spot"):
+            estimate["spot"] = quote["spot"]
+        from math import log
+        from oracle_bocpd import BOCPD
+        detector = BOCPD()
+        prices = [float(tick["price"]) for tick in ticks
+                  if tick.get("price") and tick["source_ms"] / 1000 <= now.timestamp()
+                  and tick.get("received", 0) <= now.timestamp()]
+        for left, right in zip(prices, prices[1:]):
+            if left > 0 and right > 0:
+                detector.update(log(right / left))
+        estimate["bocpd"] = detector.snapshot()
         self.record_estimate(terms, quote, now, estimate, champion)
 
     def record_estimate(self, terms, quote, now, estimate, champion=None):
