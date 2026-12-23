@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
 import importlib
+import io
 import json
 import math
 import sys
@@ -13,8 +14,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from atlas_hq_api import (SnapshotStore, confirmed_gates, enrich, kalshi_fee, make_handler, net_ev,
-                          quarter_kelly, sampler, wire_snapshot)
+from atlas_hq_api import (FRESH_WINDOW_SECONDS, SNAPSHOT_TTL_MS, SnapshotStore, confirmed_gates, enrich,
+                          kalshi_fee, make_handler, net_ev, quarter_kelly, sampler, wire_snapshot)
 from atlas_scheduled import fee
 from oracle_contract_data import Terms
 from oracle_quant_adapter import live_forecast, settlement_call
@@ -60,13 +61,75 @@ class AtlasHQTests(unittest.TestCase):
         term=SimpleNamespace(opened=datetime.fromtimestamp(80,timezone.utc),as_record=lambda:{"index":"BRTI"})
         body=wire_snapshot("BTC",term,[{"source_ms":99000,"price":45000}],{"probability_yes":.63},now)
         self.store.put("BTC",body)
-        self.assertEqual(json.loads(self.request("/v1/oracle?asset=BTC")[2])["experimental"]["yes"],.63)
-        self.now=102.9
+        live=json.loads(self.request("/v1/oracle?asset=BTC")[2])
+        self.assertEqual(live["index"]["status"],"fresh")
+        self.assertEqual(live["experimental"]["yes"],.63)
+        self.now=105.
+        still_fresh=json.loads(self.request("/v1/oracle?asset=BTC")[2])
+        self.assertEqual(still_fresh["index"]["status"],"fresh")
+        self.assertEqual(still_fresh["index"]["value"],45000)
+        self.assertEqual(still_fresh["experimental"]["yes"],.63)
+        self.now=110.1
         stale=json.loads(self.request("/v1/oracle?asset=BTC")[2])
+        self.assertEqual(stale["index"]["status"],"waiting")
         self.assertIsNone(stale["experimental"]["yes"])
         self.assertIsNone(stale["index"]["value"])
-        self.now=104.
+        self.now=100 + SNAPSHOT_TTL_MS / 1000 + 0.1
         self.assertEqual(self.request("/v1/oracle?asset=BTC")[0],503)
+
+    def test_live_index_freshness_window_is_ten_seconds(self):
+        self.assertEqual(FRESH_WINDOW_SECONDS, 10)
+        term=SimpleNamespace(opened=datetime.fromtimestamp(80,timezone.utc),as_record=lambda:{"index":"BRTI"})
+        now=datetime.fromtimestamp(100,timezone.utc)
+        five=wire_snapshot("BTC",term,[{"source_ms":95000,"price":45000}],{"probability_yes":.63},now)
+        self.assertEqual(five["index"]["status"],"fresh")
+        self.assertEqual(five["index"]["value"],45000)
+        self.assertEqual(five["experimental"]["yes"],.63)
+        eleven=wire_snapshot("BTC",term,[{"source_ms":89000,"price":45000}],{"probability_yes":.63},now)
+        self.assertEqual(eleven["index"]["status"],"waiting")
+        self.assertIsNone(eleven["index"]["value"])
+        self.assertIsNone(eleven["experimental"]["yes"])
+        future=wire_snapshot("BTC",term,[{"source_ms":101000,"price":45000}],{"probability_yes":.63},now)
+        self.assertEqual(future["index"]["status"],"waiting")
+        self.assertIsNone(future["index"]["value"])
+        self.assertEqual(future["index"]["series"],[])
+
+    def test_store_keeps_five_second_ticks_and_rejects_eleven_second_ticks(self):
+        body={"observed_at_ms":100000,"index":{"source_ms":95000,"status":"fresh","value":45000},
+              "experimental":{"yes":.63,"status":"experimental"}}
+        self.store.put("BTC",body)
+        visible=self.store.get("BTC")
+        self.assertEqual(visible["index"]["status"],"fresh")
+        self.assertEqual(visible["index"]["value"],45000)
+        self.assertEqual(visible["experimental"]["yes"],.63)
+        self.store.put("BTC",{"observed_at_ms":100000,"index":{"source_ms":89000,"status":"fresh","value":45000},
+                              "experimental":{"yes":.63,"status":"experimental"}})
+        stale=self.store.get("BTC")
+        self.assertEqual(stale["index"]["status"],"waiting")
+        self.assertIsNone(stale["index"]["value"])
+        self.assertIsNone(stale["experimental"]["yes"])
+        self.store.put("BTC",{"observed_at_ms":100000,"index":{"source_ms":101000,"status":"fresh","value":45000},
+                              "experimental":{"yes":.63,"status":"experimental"}})
+        future=self.store.get("BTC")
+        self.assertEqual(future["index"]["status"],"waiting")
+        self.assertIsNone(future["index"]["value"])
+
+    def test_aborted_client_poll_does_not_raise(self):
+        handler_cls=make_handler(self.store,self.token)
+        handler=handler_cls.__new__(handler_cls)
+        handler.command="GET"
+        handler.request_version="HTTP/1.1"
+        handler.wfile=io.BytesIO()
+        handler.close_connection=False
+        sent=[]
+        handler.send_response=lambda code: sent.append(code)
+        handler.send_header=lambda *_args: None
+        handler.end_headers=lambda: None
+        handler.wfile.write = lambda _body: (_ for _ in ()).throw(BrokenPipeError())
+        handler.reply(200, {"status": "ok"})
+        handler.wfile.write = lambda _body: (_ for _ in ()).throw(ConnectionResetError())
+        handler.reply(200, {"status": "ok"})
+        self.assertEqual(sent, [200, 200])
 
 
 def open_terms(now):
