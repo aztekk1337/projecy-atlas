@@ -1,14 +1,20 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from http.server import ThreadingHTTPServer
 import json
-from threading import Thread
+import math
+from threading import Event, Thread
 from types import SimpleNamespace
+import time
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from atlas_hq_api import SnapshotStore, make_handler, wire_snapshot
+from atlas_hq_api import (SnapshotStore, enrich, kalshi_fee, make_handler, net_ev,
+                          quarter_kelly, sampler, wire_snapshot)
+from atlas_scheduled import fee
+from oracle_contract_data import Terms
+from oracle_quant_adapter import live_forecast, settlement_call
 
 
 class AtlasHQTests(unittest.TestCase):
@@ -58,3 +64,191 @@ class AtlasHQTests(unittest.TestCase):
         self.assertIsNone(stale["index"]["value"])
         self.now=104.
         self.assertEqual(self.request("/v1/oracle?asset=BTC")[0],503)
+
+
+def open_terms(now):
+    opened = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    return Terms("BTC", "KXBTC15M-FIXTURE", opened, opened + timedelta(minutes=15),
+                 Decimal("50000"), "BRTI", 2)
+
+
+def market_row(terms):
+    return {
+        "ticker": terms.ticker, "open": terms.opened.isoformat(), "close": terms.closes.isoformat(),
+        "floor_strike": float(terms.target), "strike_type": "greater_or_equal",
+        "rules": "If the simple average of the sixty seconds of CF Benchmarks' BRTI before close "
+                 "is at least the simple average of the sixty seconds of CF Benchmarks' BRTI "
+                 "before open, then the market resolves to Yes.",
+        "secondary_rules": "Rounded to the nearest 2 decimal places.",
+    }
+
+
+def reference_ticks(now, count=60):
+    at = now.timestamp()
+    return [{"source_ms": int(at * 1000) - (count - 1 - i) * 1000,
+             "price": 50000 + i, "window": None, "received": at}
+            for i in range(count)]
+
+
+class KalshiQuoteTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 23, 12, 5, tzinfo=timezone.utc)
+        self.terms = open_terms(self.now)
+        self.model = wire_snapshot("BTC", self.terms, reference_ticks(self.now),
+                                   {"probability_yes": .63, "source_ms": int(self.now.timestamp() * 1000)},
+                                   self.now)
+
+    def quote(self, status="Delayed", book_age=4.2, ticker_age=4.2):
+        at = self.now.timestamp()
+        book = {"source": at - book_age, "received": at - book_age}
+        ticker = {"source": at - ticker_age, "received": at - ticker_age}
+        newest = ticker if ticker_age <= book_age else book
+        return {"contract": {"ticker": self.terms.ticker}, "status": status, "event": book,
+                "book_event": book, "ticker_event": ticker if ticker_age is not None else None,
+                "yes_bid": .48, "yes_ask": .50, "no_bid": .50, "no_ask": .52,
+                **({} if newest is book else {})}
+
+    def test_unchanged_book_survives_after_three_seconds_with_age(self):
+        quote = self.quote(status="Delayed", book_age=4.2, ticker_age=4.2)
+        enrich(self.model, self.terms, {"source_ms": self.model["index"]["source_ms"], "probability_yes": .63},
+               quote, {"state": "YES dominant"}, self.now, settlement_call)
+        book = self.model["book"]
+        self.assertEqual((book["yes_bid"], book["yes_ask"], book["no_bid"], book["no_ask"]),
+                         (.48, .50, .50, .52))
+        self.assertGreaterEqual(book["book_age_ms"], 4000)
+        self.assertEqual(self.model["experimental"]["yes"], .63)
+
+    def test_fresher_ticker_sets_book_age_while_socket_connected(self):
+        quote = self.quote(status="Live", book_age=5.0, ticker_age=.4)
+        enrich(self.model, self.terms, {"source_ms": self.model["index"]["source_ms"], "probability_yes": .63},
+               quote, {"state": "YES dominant"}, self.now, settlement_call)
+        self.assertLess(self.model["book"]["book_age_ms"], 1000)
+        self.assertEqual(self.model["book"]["yes_ask"], .50)
+
+    def test_disconnected_socket_drops_the_book(self):
+        quote = self.quote(status="Disconnected", book_age=.2, ticker_age=.2)
+        enrich(self.model, self.terms, {"source_ms": self.model["index"]["source_ms"], "probability_yes": .63},
+               quote, {"state": "YES dominant"}, self.now, settlement_call)
+        self.assertNotIn("book", self.model)
+
+
+class KalshiEdgeTests(unittest.TestCase):
+    def test_fee_matches_scheduled_formula_and_user_ceil(self):
+        for ask in (.01, .25, .50, .63, .99):
+            expected = float(fee(Decimal(str(ask))))
+            self.assertEqual(kalshi_fee(ask), expected)
+            raw = math.ceil(0.07 * ask * (1 - ask) * 100 - 1e-12) / 100
+            self.assertEqual(kalshi_fee(ask), raw)
+
+    def test_net_ev_and_capped_quarter_kelly(self):
+        p, yes_ask, no_ask = .70, .50, .52
+        fee_yes, fee_no = kalshi_fee(yes_ask), kalshi_fee(no_ask)
+        self.assertAlmostEqual(net_ev(p, yes_ask, fee_yes), p - yes_ask - fee_yes)
+        self.assertAlmostEqual(net_ev(1 - p, no_ask, fee_no), (1 - p) - no_ask - fee_no)
+        cost = yes_ask + fee_yes
+        full = (p - cost) / (1 - cost)
+        self.assertEqual(quarter_kelly(p, yes_ask, fee_yes), .05)
+        self.assertLessEqual(quarter_kelly(p, yes_ask, fee_yes), .05)
+        self.assertAlmostEqual(min(.05, .25 * full), .05)
+        modest = quarter_kelly(.56, .50, fee_yes)
+        self.assertGreater(modest, 0)
+        self.assertLess(modest, .05)
+        self.assertEqual(quarter_kelly(.40, .50, fee_yes), 0.0)
+
+        now = datetime(2026, 12, 23, 12, 5, tzinfo=timezone.utc)
+        terms = open_terms(now)
+        model = wire_snapshot("BTC", terms, reference_ticks(now),
+                              {"probability_yes": p, "source_ms": int(now.timestamp() * 1000)}, now)
+        at = now.timestamp()
+        quote = {"contract": {"ticker": terms.ticker}, "status": "Live",
+                 "event": {"source": at, "received": at},
+                 "yes_bid": .48, "yes_ask": yes_ask, "no_bid": .48, "no_ask": no_ask}
+        enrich(model, terms, {"source_ms": model["index"]["source_ms"], "probability_yes": p},
+               quote, {"state": "YES dominant"}, now, settlement_call)
+        self.assertEqual(model["kelly_cap"], .05)
+        self.assertEqual(model["fee_yes"], fee_yes)
+        self.assertEqual(model["fee_no"], fee_no)
+        self.assertAlmostEqual(model["ev_yes"], p - yes_ask - fee_yes)
+        self.assertAlmostEqual(model["ev_no"], (1 - p) - no_ask - fee_no)
+        self.assertEqual(model["kelly_yes"], .05)
+        self.assertEqual(model["experimental"]["yes"], p)
+
+
+class SamplerResearchTests(unittest.TestCase):
+    def test_oracle_includes_pr82_fields_without_changing_existing_keys(self):
+        now = datetime.now(timezone.utc)
+        terms = open_terms(now)
+        if (terms.closes - now).total_seconds() <= 60:
+            self.skipTest("Need the official partial settlement window in the final minute")
+        ticks = reference_ticks(now)
+        forecast = live_forecast(terms, ticks, now, simulate=True)
+        self.assertIsNotNone(forecast.get("probability_yes"))
+        at = now.timestamp()
+        quote = {"contract": market_row(terms), "status": "Live",
+                 "event": {"source": at, "received": at},
+                 "book_event": {"source": at - 4.5, "received": at - 4.5},
+                 "ticker_event": {"source": at, "received": at},
+                 "yes_bid": .48, "yes_ask": .50, "no_bid": .50, "no_ask": .52}
+
+        class Stream:
+            def view(self, asset):
+                return quote if asset == "BTC" else {"contract": None, "status": "Connecting"}
+
+            def reference_chart_ticks(self, index, sampled):
+                return ticks if index == "BRTI" else []
+
+            def micro_view(self, ticker, sampled):
+                return None
+
+        store = SnapshotStore()
+        stop = Event()
+        worker = Thread(target=sampler, args=(Stream(), store, stop), daemon=True)
+        worker.start()
+        try:
+            body = None
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                body = store.get("BTC")
+                if body and body.get("experimental", {}).get("yes") is not None:
+                    break
+                time.sleep(.05)
+        finally:
+            stop.set()
+            worker.join(2)
+        self.assertIsNotNone(body)
+        for key in ("schema", "mode", "asset", "market", "observed_at_ms", "transport", "index", "experimental"):
+            self.assertIn(key, body)
+        self.assertEqual(body["experimental"]["yes"], forecast["probability_yes"])
+        self.assertIn("pre_reversal", body)
+        self.assertIn("bocpd", body)
+        self.assertIn("early_warning", body)
+        self.assertIn("jump_share", body)
+        self.assertIn("lead_lag", body)
+        self.assertIsNotNone(body["jump_share"])
+        self.assertGreaterEqual(body["jump_share"], 0)
+        self.assertLessEqual(body["jump_share"], 1)
+        gates = body["confirmed_call"]
+        for key in ("meta_label", "conformal_nonconformity", "reversal_aware"):
+            self.assertIn(key, gates)
+        self.assertEqual(body["book"]["yes_ask"], .50)
+        self.assertLess(body["book"]["book_age_ms"], 1500)
+        self.assertEqual(body["kelly_cap"], .05)
+        self.assertIsNotNone(body["ev_yes"])
+
+        token = "demo-for-testing-not-a-real-service-token"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store, token))
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = Request("http://127.0.0.1:%s/v1/oracle?asset=BTC" % server.server_port)
+            req.add_header("Authorization", "Bearer " + token)
+            with urlopen(req, timeout=2) as response:
+                payload = json.loads(response.read())
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+        self.assertEqual(payload["experimental"]["yes"], forecast["probability_yes"])
+        self.assertIn("pre_reversal", payload)
+        self.assertIn("book_age_ms", payload["book"])
+        self.assertEqual(payload["kelly_cap"], .05)
