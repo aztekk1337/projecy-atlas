@@ -20,7 +20,8 @@ from oracle_reversal import HORIZONS, Thresholds, VERSION
 MARKET = ("Order-flow imbalance", "Cumulative volume delta", "Microprice deviation")
 
 
-def eligible(rows, horizon, config=Thresholds(), study_leviathan=False, study_microflow=False):
+def eligible(rows, horizon, config=Thresholds(), study_leviathan=False, study_microflow=False,
+             study_prereversal=False, extended=False):
     """Choose at most one matched observation per contract to avoid overlapping labels."""
     groups = defaultdict(list)
     for row in rows:
@@ -71,16 +72,38 @@ def eligible(rows, horizon, config=Thresholds(), study_leviathan=False, study_mi
                 if micro is None:
                     continue
                 x.extend(micro)
+            pre = row.get("pre_reversal") or {}
+            bocpd = row.get("bocpd") or {}
+            if study_prereversal:
+                score = pre.get("score")
+                signed = pre.get("signed")
+                change = bocpd.get("changepoint_probability")
+                collapse = bocpd.get("run_length_collapse")
+                x.extend((
+                    sign * (signed if signed is not None else 0.),
+                    float(score) if score is not None else 0.,
+                    float(change) if change is not None else 0.,
+                    float(collapse) if collapse is not None else 0.,
+                    float(score is not None),
+                ))
             crossing = int(sign * (row["probability_yes"] - .5) <= 0)
-            yield issued, boundary, x, int(flip is not None), crossing, (
-                (utc(flip["as_of"]) - issued).total_seconds() if flip else None)
+            lead = (utc(flip["as_of"]) - issued).total_seconds() if flip else None
+            warning = next((point for point in window if point.get("event") == "warning"), None)
+            warning_lead = (utc(warning["as_of"]) - issued).total_seconds() if warning else None
+            payload = (issued, boundary, x, int(flip is not None), crossing, lead)
+            if extended:
+                yield payload + (warning_lead, float(pre.get("score") or 0.),
+                                 int(row.get("event") == "warning" or bool(pre.get("early_warning"))))
+            else:
+                yield payload
             break
 
 
-def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100, study_leviathan=False, study_microflow=False):
+def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=100, study_leviathan=False, study_microflow=False, study_prereversal=False):
     if horizon not in HORIZONS:
         raise ValueError("Unsupported reversal horizon")
-    dataset = sorted(eligible(rows, horizon, study_leviathan=study_leviathan, study_microflow=study_microflow), key=lambda row: row[0])
+    dataset = sorted(eligible(rows, horizon, study_leviathan=study_leviathan, study_microflow=study_microflow,
+                              study_prereversal=study_prereversal, extended=True), key=lambda row: row[0])
     pre = [row for row in dataset if row[1] < holdout]
     test = [row for row in dataset if row[0] >= holdout]
     split = max(min_train, len(pre) * 2 // 3)
@@ -98,21 +121,29 @@ def evaluate(rows, horizon, holdout, min_train=80, min_calibration=40, min_test=
         precision, recall, _, _ = precision_recall_fscore_support(y, labels, average="binary", zero_division=0)
         negative = np.asarray(y) == 0
         leads = [row[5] for row, predicted in zip(test, labels) if predicted and row[5] is not None]
+        warning_leads = [row[6] for row, predicted in zip(test, labels) if predicted and row[6] is not None]
         bins = np.minimum(9, (p * 10).astype(int))
         return {"brier": brier_score_loss(y, p), "log_loss": log_loss(y, p, labels=[0, 1]),
                 "accuracy": float(np.mean(labels == y)), "precision": float(precision), "recall": float(recall),
                 "false_positive_rate": float(labels[negative].mean()), "miss_rate": float(1 - recall),
                 "mean_true_positive_lead_seconds": float(np.mean(leads)) if leads else None,
+                "mean_warning_lead_seconds": float(np.mean(warning_leads)) if warning_leads else None,
                 "reliability": [{"bin": int(i), "n": int((bins == i).sum()),
                                  "mean_prediction": float(p[bins == i].mean()),
                                  "observed_rate": float(np.asarray(y)[bins == i].mean())} for i in np.unique(bins)]}
 
-    methods = {"simple_crossing": scores([r[4] for r in test])}
+    methods = {"simple_crossing": scores([r[4] for r in test]),
+               "pre_reversal_warning": scores([r[7] for r in test]),
+               "early_warning_rule": scores([float(r[8]) for r in test])}
     variants = [("motion_only_ablation", 4), ("motion_and_flow", 10)]
+    extra = 0
     if study_leviathan:
-        variants.append(("motion_flow_and_leviathan", len(fit[0][2]) - (3 if study_microflow else 0)))
+        extra += 0
+        variants.append(("motion_flow_and_leviathan", len(fit[0][2]) - (3 if study_microflow else 0) - (5 if study_prereversal else 0)))
     if study_microflow:
-        variants.append(("motion_flow_and_micro_candles", len(fit[0][2])))
+        variants.append(("motion_flow_and_micro_candles", len(fit[0][2]) - (5 if study_prereversal else 0)))
+    if study_prereversal:
+        variants.append(("motion_flow_and_prereversal", len(fit[0][2])))
     for name, count in variants:
         model = make_pipeline(StandardScaler(), LogisticRegression(C=.1, max_iter=300))
         model.fit([row[2][:count] for row in fit], [row[3] for row in fit])
@@ -128,6 +159,7 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("asset", choices=("BTC", "ETH", "SOL", "XRP"))
     parser.add_argument("--holdout-start", required=True)
+    parser.add_argument("--prereversal", action="store_true")
     args = parser.parse_args()
     rows = []
     for path in sorted(args.directory.glob("reversal-samples-*.jsonl")):
@@ -137,7 +169,8 @@ def main():
                     row = json.loads(line)["data"]
                     if row["asset"] == args.asset:
                         rows.append(row)
-    print(json.dumps([evaluate(rows, horizon, utc(args.holdout_start)) for horizon in HORIZONS], allow_nan=False))
+    print(json.dumps([evaluate(rows, horizon, utc(args.holdout_start), study_prereversal=args.prereversal)
+                      for horizon in HORIZONS], allow_nan=False))
 
 
 if __name__ == "__main__":

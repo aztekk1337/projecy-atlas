@@ -50,6 +50,8 @@ class LeviathanTests(TestCase):
         export = checkpoint_snapshot({"contract": {"ticker": "one"}, "leviathan": result}, 110, "one")
         self.assertAlmostEqual(export["pressure"], 1 / 3)
         self.assertNotIn("large", export)
+        self.assertTrue(tape.price_path(110, 15))
+        self.assertIn("last_price", result)
 
     def test_adaptive_large_prints_do_not_learn_from_current_batch(self):
         tape = TradeTape("Coinbase")

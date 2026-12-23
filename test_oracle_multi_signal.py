@@ -57,6 +57,7 @@ class MultiSignalTests(TestCase):
         self.assertIn("independent_reference_factors", study["models"])
         self.assertIn("market_informed_factors", study["models"])
         self.assertIn("independent_without_momentum", study["models"])
+        self.assertIn("market_informed_prereversal_factors", study["models"])
         from oracle_leviathan import VERSION as LEVIATHAN_VERSION
         for row in rows[1:]:
             row["leviathan"] = {"version": LEVIATHAN_VERSION,

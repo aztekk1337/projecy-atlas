@@ -84,7 +84,13 @@ class ReferenceTests(TestCase):
                          "msg": {"index_id": "BRTI", "source_ts_ms": int(ts * 1000), "value_usd": "105"}}, send, ts)
         self.assertEqual(reference.view("BRTI", now)[-1]["price"], 100)
         reference.apply({"type": CHANNEL, "sid": 9, "seq": 4, "msg": {"index_id": "BRTI"}}, send, ts)
-        self.assertEqual([cmd[0] for cmd in commands[-2:]], ["unsubscribe", "subscribe"])
+        self.assertEqual(commands[-1][0], "unsubscribe")
+        self.assertEqual(commands[-1][1]["sids"], [9])
+        self.assertFalse(reference.view("BRTI", now))
+        unsubscribe_id = len(commands)
+        self.assertTrue(reference.apply({"type": "unsubscribed", "id": unsubscribe_id, "sid": 9}, send, ts))
+        self.assertEqual(commands[-1][0], "subscribe")
+        self.assertEqual(commands[-1][1]["channels"], [CHANNEL])
         self.assertFalse(reference.view("BRTI", now))
 
 

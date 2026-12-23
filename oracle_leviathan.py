@@ -165,12 +165,25 @@ class TradeTape:
             absorption = "Possible seller absorption" if pressure > 0 else "Possible buyer absorption"
         exhaustion = exhaustion_warning(prior, prior_delta, earlier_change, recent_volume, pressure, change) if self.start <= now - 10 else None
         profile = volume_profile(profile_trades, self.exchange, prices[-1][1] if prices else None)
+        last_price = None
+        if prices:
+            last_price = sorted(prices)[-1][1]
+        elif self.rows:
+            latest = self.rows[-1]
+            last_price = latest.price if self.exchange != "Kalshi" or latest.direction > 0 else 1 - latest.price
+        change_15 = None
+        window_15 = windows.get("15")
+        if window_15 and last_price:
+            path = self.price_path(now, 15)
+            if len(path) >= 2 and path[0][1] > 0:
+                change_15 = (path[-1][1] - path[0][1]) / path[0][1]
         return {"version": VERSION, "exchange": self.exchange, "source": future_or_latest,
                 "received": latest_receipt,
                 "unit": "contracts" if self.exchange == "Kalshi" else "USD notional",
                 "windows": windows, "relative_5s": relative, "absorption": absorption,
                 "acceleration_5s": (recent_volume-prior) / 5 if self.start <= now - 10 and recent_volume is not None else None,
-                "price_change_5s": change, "exhaustion": exhaustion,
+                "price_change_5s": change, "price_change_15s": change_15, "last_price": last_price,
+                "exhaustion": exhaustion,
                 "profile": profile, "profile_coverage_seconds": min(60., now - self.start),
                 "divergence": change is not None and delta is not None and change * delta < 0,
                 "large_count": len(large), "large_delta": sum(
@@ -178,6 +191,15 @@ class TradeTape:
                 "large": [{"id": trade.identifier, "source": trade.source, "receipt": trade.receipt,
                            "price": trade.price, "notional": trade.notional, "quantity": trade.quantity,
                            "side": trade.direction} for trade in large[-5:]]}
+
+    def price_path(self, now, lookback=30):
+        """Causal last-trade prices for lead-lag research. Raw IDs are omitted."""
+        points = []
+        for trade in self.rows:
+            if trade.source <= trade.receipt <= now and 0 <= now - trade.source <= lookback:
+                price = trade.price if self.exchange != "Kalshi" or trade.direction > 0 else 1 - trade.price
+                points.append((trade.source, price))
+        return points
 
 
 def price_change(points):

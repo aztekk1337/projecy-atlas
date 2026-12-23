@@ -42,13 +42,14 @@ def terminal_summary(asset, terms, market, research, quote, reversal, now, confi
     vol_source, vol_received = number(volume.get("source")), number(volume.get("received"))
     vol = number(volume.get("volume")) if (live and vol_source is not None and vol_received is not None
         and now.timestamp() - 3 <= vol_source <= vol_received <= now.timestamp()) else None
+    public = research.get("source") == "coinbase-guide"
     return {"asset": asset, "ticker": terms.ticker if terms else market.get("ticker", ""),
             "countdown": countdown(market.get("close"), now.timestamp()),
             "strike": float(terms.target) if terms else None,
             "probability_yes": p, "live_lean": current,
             "forecast_time": number(research.get("source_ms")) / 1000 if number(research.get("source_ms")) is not None else None,
             "forecast_received": number(research.get("received")),
-            "forecast_reason": research.get("reason") if p is None else None,
+            "forecast_reason": research.get("reason") if p is None or public else None,
             "quote_status": quote_status, "quote_time": source_at if live else None,
             "quote_received": received if live else None, "server_time": now.timestamp(),
             "contract_close": terms.closes.isoformat() if terms else None,

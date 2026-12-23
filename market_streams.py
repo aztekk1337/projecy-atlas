@@ -277,6 +277,11 @@ class CoinbaseStream(MarketSocket):
             tape = self.tapes.get(f"{asset}-USD")
             return tape.view(now) if self.connected and tape else None
 
+    def price_path(self, asset, now, lookback=30):
+        with self.lock:
+            tape = self.tapes.get(f"{asset}-USD")
+            return tape.price_path(now, lookback) if self.connected and tape else []
+
 
 class KrakenTradeStream(MarketSocket):
     def __init__(self, dial=connect):
@@ -321,6 +326,11 @@ class KrakenTradeStream(MarketSocket):
         with self.lock:
             tape = self.tapes.get(f"{asset}/USD")
             return tape.view(now) if self.connected and tape else None
+
+    def price_path(self, asset, now, lookback=30):
+        with self.lock:
+            tape = self.tapes.get(f"{asset}/USD")
+            return tape.price_path(now, lookback) if self.connected and tape else []
 
 
 class KalshiStream(MarketSocket):
@@ -667,6 +677,7 @@ class KalshiStream(MarketSocket):
                 if volume_data:
                     volume_data["liquidity"] = snapshot
             return {"contract": dict(contract), "status": status, "event": observation,
+                    "book_event": book, "ticker_event": quote,
                     "leviathan": volume_data,
                     "research_book": research,
                     "volume_observation": volume, "depth_5": depth,
