@@ -10,7 +10,11 @@ import os
 from pathlib import Path
 from threading import RLock
 
-from oracle_feed import ASSETS
+
+def _oracle_assets():
+    # Keep JSONL helpers importable on the HQ host, which does not install pandas.
+    from oracle_feed import ASSETS
+    return ASSETS
 
 
 def utc(value):
@@ -127,7 +131,7 @@ class JsonlForecastLog:
             p, reference, price, baseline = (
                 float(model[field]) for field in ("p_up", "reference", "predicted_usd", "base_rate_up")
             )
-            if (asset not in ASSETS or target != issued + timedelta(minutes=15)
+            if (asset not in _oracle_assets() or target != issued + timedelta(minutes=15)
                     or issued.second or issued.microsecond
                     or not all(map(math.isfinite, (p, reference, price, baseline)))
                     or not 0 <= p <= 1 or not 0 <= baseline <= 1 or min(reference, price) <= 0):
@@ -207,7 +211,7 @@ class JsonlForecastLog:
         workers = sorted((dates(row) for row in self.workers.values()),
                          key=lambda row: row["heartbeat_at"], reverse=True)[:8]
         activity = []
-        for asset in ASSETS:
+        for asset in _oracle_assets():
             rows = self.history(asset)
             if rows:
                 activity.append({"asset": asset,
