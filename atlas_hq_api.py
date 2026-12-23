@@ -22,6 +22,11 @@ ASSETS = ("BTC", "ETH", "SOL", "XRP")
 KELLY_CAP = 0.05
 KELLY_FRACTION = 0.25
 KALSHI_CONNECTED = ("Live", "Delayed", "Stale")
+# Sampler cycles BTC/ETH/SOL/XRP with a 0.8s pause, and Kalshi/Coinbase REST
+# ticks can arrive 3–6s old. Keep live official index ticks fresh for 10s.
+FRESH_WINDOW_SECONDS = 10
+FRESH_WINDOW_MS = FRESH_WINDOW_SECONDS * 1000
+SNAPSHOT_TTL_MS = FRESH_WINDOW_MS + 500
 
 
 def price(value):
@@ -121,7 +126,7 @@ def wire_snapshot(asset, terms, ticks, research, now, transport="websocket"):
             and price(p.get("price")) is not None]
     bars = list({p["time_ms"]: p for p in sorted(bars, key=lambda p:p["time_ms"])}.values())[-900:]
     last = bars[-1] if bars else None
-    fresh = last is not None and 0 <= at - last["time_ms"] / 1000 <= 3
+    fresh = last is not None and 0 <= at - last["time_ms"] / 1000 <= FRESH_WINDOW_SECONDS
     yes = research.get("probability_yes") if fresh else None
     return {"schema": 1, "mode": "live", "asset": asset,
             "market": terms.as_record(), "observed_at_ms": int(at * 1000), "transport": transport,
@@ -269,12 +274,12 @@ class SnapshotStore:
         with self.lock:
             body = self.rows.get(asset)
         now_ms = self.now()*1000
-        if body is None or not 0 <= now_ms - body["observed_at_ms"] <= 3500:
+        if body is None or not 0 <= now_ms - body["observed_at_ms"] <= SNAPSHOT_TTL_MS:
             return None
         if "leviathan" in body:
             body = {**body, "leviathan": age_leviathan(body["leviathan"], now_ms)}
         source = body["index"]["source_ms"]
-        if source is None or not 0 <= now_ms - source <= 3000:
+        if source is None or not 0 <= now_ms - source <= FRESH_WINDOW_MS:
             return {**body, "index": {**body["index"], "status":"waiting", "value":None},
                     "experimental":{"yes":None,"status":"waiting"}}
         return body
@@ -297,15 +302,18 @@ def make_handler(store, token, finance=None, fomo=None):
 
         def reply(self, code, data):
             body = json.dumps(data, allow_nan=False, separators=(",",":")).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Cache-Control", "private, no-store")
-            self.send_header("X-Robots-Tag", "noindex, nofollow")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Cache-Control", "private, no-store")
+                self.send_header("X-Robots-Tag", "noindex, nofollow")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         def do_GET(self):
             if self.path == "/healthz":
